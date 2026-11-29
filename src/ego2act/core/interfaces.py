@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import abc
-from pathlib import Path
+import hashlib
+import re
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 
@@ -55,12 +57,29 @@ class PipelineStage(abc.ABC):
     def cache_key(self, episode_id: str) -> str:
         """Return the stem of the cache file for a given *episode_id*.
 
-        The default implementation produces ``<episode_id>_<stage_name>``.
-        Override if the stage requires a more specific key derivation.
+        Simple identifiers retain the ``<episode_id>_<stage_name>`` form.
+        Path-like or otherwise unsafe identifiers use a sanitized name and a
+        stable digest so they cannot create nested paths or collide.
         """
-        return f"{episode_id}_{self.name}"
+        stage_name = self.name
+        if _is_safe_cache_component(episode_id) and _is_safe_cache_component(stage_name):
+            return f"{episode_id}_{stage_name}"
+
+        normalized_id = PureWindowsPath(episode_id).as_posix()
+        identifier = _safe_cache_component(PureWindowsPath(normalized_id).name)
+        safe_stage = _safe_cache_component(PureWindowsPath(stage_name).name)
+        digest = hashlib.sha256(f"{normalized_id}\0{stage_name}".encode()).hexdigest()[:12]
+        return f"{identifier}-{digest}_{safe_stage}"
 
     def cache_path(self, cache_dir: Path, episode_id: str) -> Path:
         """Return the full path of the cache file for *episode_id*."""
-        # Normalize to forward slashes to stay cross-platform.
         return cache_dir / f"{self.cache_key(episode_id)}.safetensors"
+
+
+def _is_safe_cache_component(value: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value)) and value not in {".", ".."}
+
+
+def _safe_cache_component(value: str) -> str:
+    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._-")
+    return sanitized or "episode"
