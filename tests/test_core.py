@@ -291,6 +291,18 @@ class TestPipelineStageInterface:
         assert p.name == "ep_002_hands.safetensors"
         assert p.parent == tmp_path
 
+    def test_cache_key_sanitizes_windows_paths_without_collisions(self) -> None:
+        stage = _MockStage("depth")
+
+        backslash_key = stage.cache_key(r"data\episode_001")
+        slash_key = stage.cache_key("data/episode_001")
+
+        assert backslash_key == slash_key
+        assert backslash_key.startswith("episode_001-")
+        assert "/" not in backslash_key
+        assert "\\" not in backslash_key
+        assert stage.cache_key(r"other\episode_001") != backslash_key
+
 
 # ---------------------------------------------------------------------------
 # StagedRunner orchestration tests
