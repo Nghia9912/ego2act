@@ -100,6 +100,22 @@ Run the test suite with Pytest:
 uv run pytest
 ```
 
+### Synthetic Pick-and-Place Episodes
+
+Generate a deterministic, geometry-only episode for developing and testing downstream stages without a GPU:
+
+```python
+from ego2act.simulation import generate_synthetic_pick_and_place
+
+episode = generate_synthetic_pick_and_place(num_frames=90, fps=30.0)
+frame = episode.frames[0]
+hand = episode.hand_observations[0]
+```
+
+Each frame includes a moving camera pose and a matching 21-joint hand observation in camera coordinates.
+The sequence simulates a pick-and-place motion, head movement, and contact labels; RGB frames and depth maps
+are intentionally not generated.
+
 ## References & Technologies
 
 The project builds upon the following research and open-source tools:
