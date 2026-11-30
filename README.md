@@ -116,6 +116,15 @@ Each frame includes a moving camera pose and a matching 21-joint hand observatio
 The sequence simulates a pick-and-place motion, head movement, and contact labels; RGB frames and depth maps
 are intentionally not generated.
 
+Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
+ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
+
+```bash
+uv run python scripts/demo_visualizer.py
+```
+
+For headless recording generation, use `--no-spawn` and choose an output path with `--output`.
+
 ## References & Technologies
 
 The project builds upon the following research and open-source tools:
