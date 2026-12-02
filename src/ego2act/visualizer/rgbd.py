@@ -6,6 +6,8 @@ import numpy as np
 import rerun as rr
 from numpy.typing import NDArray
 
+from ego2act.visualizer.coordinates import rdf_to_rub
+
 
 def backproject_rgbd(
     rgb: NDArray[np.uint8],
@@ -52,7 +54,7 @@ def log_rgbd_point_cloud(
     entity_path: str = "camera/point_cloud",
     stride: int = 4,
 ) -> int:
-    """Log a back-projected RGB-D point cloud and return its number of points."""
+    """Log a back-projected RGB-D point cloud in Rerun's RUB coordinates."""
     points, colors = backproject_rgbd(rgb, depth_metric_m, intrinsics, stride=stride)
-    rr.log(entity_path, rr.Points3D(positions=points, colors=colors))
+    rr.log(entity_path, rr.Points3D(positions=rdf_to_rub(points), colors=colors))
     return len(points)

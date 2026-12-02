@@ -16,6 +16,7 @@ from ego2act.simulation import (  # noqa: E402
     SyntheticEpisode,
     generate_synthetic_pick_and_place,
 )
+from ego2act.visualizer.coordinates import rdf_pose_to_rub, rdf_to_rub  # noqa: E402
 
 _FINGER_PATHS = (
     (0, 1, 2, 3, 4),
@@ -27,22 +28,23 @@ _FINGER_PATHS = (
 
 
 def _log_episode(episode: SyntheticEpisode) -> None:
+    rr.log("world", rr.ViewCoordinates.RUB, static=True)
     world_wrist_positions: list[np.ndarray] = []
     camera_fixed_wrist_positions: list[np.ndarray] = []
     initial_camera_pose = episode.frames[0].camera_pose
     if initial_camera_pose is None:
         raise ValueError("Synthetic episode frame is missing its camera pose.")
 
-    initial_transform = initial_camera_pose.transform_world_cam
+    initial_transform = rdf_pose_to_rub(initial_camera_pose.transform_world_cam)
     for frame, hand in zip(episode.frames, episode.hand_observations, strict=True):
         camera_pose = frame.camera_pose
         if camera_pose is None:
             raise ValueError(f"Frame {frame.frame_index} is missing its camera pose.")
 
-        transform_world_cam = camera_pose.transform_world_cam
+        transform_world_cam = rdf_pose_to_rub(camera_pose.transform_world_cam)
         rotation_world_cam = transform_world_cam[:3, :3]
         translation_world_cam = transform_world_cam[:3, 3]
-        joints_cam = hand.joints_3d_cam
+        joints_cam = rdf_to_rub(hand.joints_3d_cam)
         joints_world = joints_cam @ rotation_world_cam.T + translation_world_cam
         world_wrist_positions.append(joints_world[0])
 

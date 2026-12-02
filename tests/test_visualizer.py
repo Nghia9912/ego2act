@@ -24,7 +24,7 @@ def test_backproject_rgbd_downsamples_and_skips_invalid_depth() -> None:
 
 
 def test_log_rgbd_point_cloud_emits_projected_points(monkeypatch: pytest.MonkeyPatch) -> None:
-    logged: dict[str, str | int] = {}
+    logged: dict[str, str | int | np.ndarray] = {}
 
     def fake_points3d(
         *, positions: np.ndarray, colors: np.ndarray
@@ -34,6 +34,7 @@ def test_log_rgbd_point_cloud_emits_projected_points(monkeypatch: pytest.MonkeyP
     def fake_log(entity_path: str, points: tuple[np.ndarray, np.ndarray]) -> None:
         logged["entity_path"] = entity_path
         logged["point_count"] = len(points[0])
+        logged["positions"] = points[0]
 
     monkeypatch.setattr(rgbd.rr, "Points3D", fake_points3d)
     monkeypatch.setattr(rgbd.rr, "log", fake_log)
@@ -48,6 +49,10 @@ def test_log_rgbd_point_cloud_emits_projected_points(monkeypatch: pytest.MonkeyP
     assert count == 4
     assert logged["entity_path"] == "camera/point_cloud"
     assert logged["point_count"] == count
+    np.testing.assert_array_equal(
+        logged["positions"],
+        np.array([[0.0, 0.0, -1.0], [2.0, 0.0, -1.0], [0.0, -2.0, -1.0], [2, -2, -1]]),
+    )
 
 
 @pytest.mark.parametrize("stride", [0, -1, 1.5, True])
