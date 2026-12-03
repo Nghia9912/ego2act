@@ -126,6 +126,8 @@ uv run python scripts/demo_visualizer.py
 For headless recording generation, use `--no-spawn` and choose an output path with `--output`.
 The visualizer converts OpenCV camera coordinates (RDF: right-down-forward) to Rerun world coordinates
 (RUB: right-up-back) before logging 3D points and poses.
+See the [Rerun visualizer guide](docs/rerun-visualizer.md) for Viewer controls,
+coordinate conventions, and demo color meanings.
 
 ## References & Technologies
 
