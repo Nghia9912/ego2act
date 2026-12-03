@@ -100,6 +100,35 @@ Run the test suite with Pytest:
 uv run pytest
 ```
 
+### Synthetic Pick-and-Place Episodes
+
+Generate a deterministic, geometry-only episode for developing and testing downstream stages without a GPU:
+
+```python
+from ego2act.simulation import generate_synthetic_pick_and_place
+
+episode = generate_synthetic_pick_and_place(num_frames=90, fps=30.0)
+frame = episode.frames[0]
+hand = episode.hand_observations[0]
+```
+
+Each frame includes a moving camera pose and a matching 21-joint hand observation in camera coordinates.
+The sequence simulates a pick-and-place motion, head movement, and contact labels; RGB frames and depth maps
+are intentionally not generated.
+
+Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
+ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
+
+```bash
+uv run python scripts/demo_visualizer.py
+```
+
+For headless recording generation, use `--no-spawn` and choose an output path with `--output`.
+The visualizer converts OpenCV camera coordinates (RDF: right-down-forward) to Rerun world coordinates
+(RUB: right-up-back) before logging 3D points and poses.
+See the [Rerun visualizer guide](docs/rerun-visualizer.md) for Viewer controls,
+coordinate conventions, and demo color meanings.
+
 ## References & Technologies
 
 The project builds upon the following research and open-source tools:
