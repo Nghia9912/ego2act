@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from ego2act.core.rotations import (
+    make_quaternion_sequence_continuous,
     quaternion_to_rotation_matrix,
     rotation_6d_to_rotation_matrix,
     rotation_matrix_to_quaternion,
@@ -109,6 +110,75 @@ def test_quaternion_to_rotation_normalizes_quaternion_magnitude() -> None:
         [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
         atol=1e-12,
     )
+
+
+def test_quaternion_sequence_continuity_flips_sign_at_hemisphere_boundary() -> None:
+    sequence = np.array(
+        [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.7, 0.7],
+            [0.0, 0.0, -0.8, -0.6],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    original = sequence.copy()
+
+    continuous = make_quaternion_sequence_continuous(sequence)
+
+    adjacent_dots = np.sum(continuous[:-1] * continuous[1:], axis=1)
+    assert np.all(adjacent_dots >= 0.0)
+    np.testing.assert_allclose(
+        np.linalg.norm(continuous, axis=1),
+        np.linalg.norm(original, axis=1),
+        rtol=1e-7,
+    )
+    np.testing.assert_array_equal(sequence, original)
+    assert continuous.dtype == np.float64
+
+
+def test_quaternion_sequence_continuity_preserves_each_rotation() -> None:
+    sequence = np.array(
+        [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.7, 0.7],
+            [0.0, 0.0, -0.8, -0.6],
+        ]
+    )
+
+    continuous = make_quaternion_sequence_continuous(sequence)
+
+    for original, adjusted in zip(sequence, continuous, strict=True):
+        np.testing.assert_allclose(
+            quaternion_to_rotation_matrix(adjusted),
+            quaternion_to_rotation_matrix(original),
+            atol=1e-12,
+        )
+
+
+@pytest.mark.parametrize(
+    ("sequence", "message"),
+    [
+        (np.zeros(4), "shape"),
+        (np.zeros((2, 3)), "shape"),
+        (np.array([[0.0, 0.0, 0.0, 0.0]]), "zero-magnitude"),
+        (np.array([[0.0, np.nan, 0.0, 1.0]]), "finite"),
+    ],
+)
+def test_quaternion_sequence_continuity_rejects_invalid_input(
+    sequence: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        make_quaternion_sequence_continuous(sequence)
+
+
+def test_quaternion_sequence_continuity_accepts_empty_sequence() -> None:
+    sequence = np.empty((0, 4), dtype=np.float64)
+
+    continuous = make_quaternion_sequence_continuous(sequence)
+
+    assert continuous.shape == (0, 4)
 
 
 @pytest.mark.parametrize(

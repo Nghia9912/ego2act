@@ -12,6 +12,7 @@ from ego2act.core.entities import (
 from ego2act.core.interfaces import PipelineStage
 from ego2act.core.io import load_stage_cache, save_stage_cache, verify_cache_shapes
 from ego2act.core.rotations import (
+    make_quaternion_sequence_continuous,
     quaternion_to_rotation_matrix,
     rotation_6d_to_rotation_matrix,
     rotation_matrix_to_quaternion,
@@ -33,6 +34,7 @@ __all__ = [
     "load_pipeline_config",
     "load_stage_cache",
     "make_transform",
+    "make_quaternion_sequence_continuous",
     "quaternion_to_rotation_matrix",
     "rotation_6d_to_rotation_matrix",
     "rotation_matrix_to_quaternion",

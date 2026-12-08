@@ -120,8 +120,9 @@ are intentionally not generated.
 
 The core math utilities convert validated `SO(3)` matrices to and from unit quaternions in `(x, y, z, w)`
 order and a 6D representation. The 6D form stores the first two matrix columns, flattened column by column;
-decoding uses Gram-Schmidt to recover a right-handed rotation. `Stage3RetargetingConfig.orientation_representation`
-selects `"quaternion"` or `"rot6d"` for pipeline configuration.
+decoding uses Gram-Schmidt to recover a right-handed rotation. Quaternion sequences can be adjusted to keep
+adjacent frames in the same hemisphere without changing their represented rotations.
+`Stage3RetargetingConfig.orientation_representation` selects `"quaternion"` or `"rot6d"` for pipeline configuration.
 
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
