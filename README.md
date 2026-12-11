@@ -137,6 +137,24 @@ joints_world = compensate_ego_motion(joints_3d_cam, transform_world_cam)
 The helper accepts either one `(21, 3)` hand pose with a `(4, 4)` transform or batches shaped `(T, 21, 3)`
 and `(T, 4, 4)`. It validates finite data and proper orthonormal rotations before homogeneous multiplication.
 
+### Metric Depth Wrist Alignment
+
+Stage 3 can align camera-frame hand joints to a metric depth map by sampling a square patch around the wrist:
+
+```python
+from ego2act.stages.s3_retargeting import align_metric_depth_for_wrist
+
+joints_aligned = align_metric_depth_for_wrist(
+    joints_3d_cam,
+    wrist_uv=(u_wrist, v_wrist),
+    depth_metric_m=depth_metric_m,
+    patch_radius_px=3,
+)
+```
+
+The patch median is used to reduce flying-pixel outliers. The function preserves each joint's relative Z offset
+and shifts the full hand skeleton to place the wrist at the median metric depth.
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 

@@ -1,5 +1,5 @@
 """Pipeline stage implementations."""
 
-from ego2act.stages.s3_retargeting import compensate_ego_motion
+from ego2act.stages.s3_retargeting import align_metric_depth_for_wrist, compensate_ego_motion
 
-__all__ = ["compensate_ego_motion"]
+__all__ = ["align_metric_depth_for_wrist", "compensate_ego_motion"]

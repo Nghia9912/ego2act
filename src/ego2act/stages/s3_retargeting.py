@@ -71,3 +71,51 @@ def compensate_ego_motion(
         )
 
     return world_homogeneous[..., :3]
+
+
+def align_metric_depth_for_wrist(
+    joints_3d_cam: NDArray[np.floating],
+    wrist_uv: tuple[float, float],
+    depth_metric_m: NDArray[np.floating],
+    *,
+    patch_radius_px: int = 3,
+) -> NDArray[np.float64]:
+    """Shift camera-frame wrist joints so wrist Z matches the local metric depth median."""
+    joints = np.asarray(joints_3d_cam)
+    depth = np.asarray(depth_metric_m)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if depth.ndim != 2:
+        raise ValueError(f"Expected depth_metric_m shape (H, W), got {depth.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("Camera joints must contain only finite numeric values.")
+    if not np.issubdtype(depth.dtype, np.number) or not np.isfinite(depth).all():
+        raise ValueError("Metric depth must contain only finite numeric values.")
+    if (
+        isinstance(patch_radius_px, bool)
+        or not isinstance(patch_radius_px, (int, np.integer))
+        or patch_radius_px < 0
+    ):
+        raise ValueError(f"patch_radius_px must be a non-negative integer, got {patch_radius_px}")
+
+    u, v = wrist_uv
+    if not np.isfinite([u, v]).all():
+        raise ValueError("wrist_uv must contain finite coordinates.")
+    u_index = int(round(u))
+    v_index = int(round(v))
+    if not (0 <= u_index < depth.shape[1] and 0 <= v_index < depth.shape[0]):
+        raise ValueError(f"wrist_uv {wrist_uv} is outside depth map shape {depth.shape}.")
+
+    radius = int(patch_radius_px)
+    patch = depth[
+        max(0, v_index - radius) : min(depth.shape[0], v_index + radius + 1),
+        max(0, u_index - radius) : min(depth.shape[1], u_index + radius + 1),
+    ]
+    valid_depth = patch[np.isfinite(patch) & (patch > 0.0)]
+    if not len(valid_depth):
+        raise ValueError("Metric depth patch contains no positive finite samples.")
+
+    target_z = float(np.median(valid_depth))
+    aligned = joints.astype(np.float64, copy=True)
+    aligned[:, 2] += target_z - float(aligned[0, 2])
+    return aligned
