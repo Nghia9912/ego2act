@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import importlib
 import logging
 import time
 from pathlib import Path
@@ -18,7 +19,7 @@ def flush_vram() -> None:
     """Force Python garbage collection and release all CUDA cached memory."""
     gc.collect()
     try:
-        import torch
+        torch = importlib.import_module("torch")
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
