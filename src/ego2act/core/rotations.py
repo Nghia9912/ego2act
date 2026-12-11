@@ -92,6 +92,39 @@ def quaternion_to_rotation_matrix(quaternion_xyzw: NDArray[np.floating]) -> NDAr
     )
 
 
+def make_quaternion_sequence_continuous(
+    quaternions_xyzw: NDArray[np.floating],
+) -> NDArray[np.float64]:
+    """Flip quaternion signs as needed so adjacent frames stay in one hemisphere.
+
+    Quaternion magnitudes are preserved. For each frame after the first, the
+    sign is selected so its dot product with the preceding quaternion is
+    non-negative.
+    """
+    quaternions = np.asarray(quaternions_xyzw)
+    if quaternions.ndim != 2 or quaternions.shape[1] != 4:
+        raise ValueError(f"Expected quaternion sequence shape (T, 4), got {quaternions.shape}")
+    if not np.issubdtype(quaternions.dtype, np.number):
+        raise ValueError("Quaternion sequence must contain numeric values.")
+
+    continuous = quaternions.astype(np.float64, copy=True)
+    if not np.isfinite(continuous).all():
+        raise ValueError("Quaternion sequence must contain only finite values.")
+    if not len(continuous):
+        return continuous
+
+    norms = np.linalg.norm(continuous, axis=1)
+    if not np.isfinite(norms).all() or np.any(norms <= _DEGENERATE_TOLERANCE):
+        raise ValueError("Quaternion sequence must not contain zero-magnitude quaternions.")
+    directions = continuous / norms[:, np.newaxis]
+
+    for frame_index in range(1, len(continuous)):
+        if np.dot(directions[frame_index - 1], directions[frame_index]) < 0.0:
+            continuous[frame_index] *= -1.0
+            directions[frame_index] *= -1.0
+    return continuous
+
+
 def rotation_matrix_to_rotation_6d(rotation: NDArray[np.floating]) -> NDArray[np.float64]:
     """Encode SO(3) using its first two columns, flattened column by column."""
     matrix = _validate_rotation_matrix(rotation)

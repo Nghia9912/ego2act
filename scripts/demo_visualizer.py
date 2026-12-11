@@ -17,6 +17,7 @@ from ego2act.simulation import (  # noqa: E402
     generate_synthetic_pick_and_place,
 )
 from ego2act.visualizer.coordinates import rdf_pose_to_rub, rdf_to_rub  # noqa: E402
+from ego2act.visualizer.rerun import RerunLogger  # noqa: E402
 
 _FINGER_PATHS = (
     (0, 1, 2, 3, 4),
@@ -122,12 +123,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     output_path = args.output.resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    rr.init("ego2act_demo_visualizer", spawn=not args.no_spawn)
+    logger = RerunLogger(
+        "ego2act_demo_visualizer",
+        spawn=not args.no_spawn,
+        recording_path=output_path,
+    )
+    logger.start()
     try:
         _log_episode(episode)
-        rr.save(output_path)
+        logger.save()
     finally:
-        rr.disconnect()
+        logger.close()
 
     print(f"Saved {len(episode.frames)} frames to {output_path}")
 

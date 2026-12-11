@@ -1,0 +1,121 @@
+"""Stage 3 ego-motion compensation and hand retargeting utilities."""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+from ego2act.core.se3 import invert_transform
+
+
+def compensate_ego_motion(
+    joints_3d_cam: NDArray[np.floating],
+    transform_world_cam: NDArray[np.floating],
+) -> NDArray[np.float64]:
+    """Transform 3D hand joints from each camera frame into the world frame.
+
+    ``joints_3d_cam`` may contain one pose ``(21, 3)`` or a batch
+    ``(T, 21, 3)``. ``transform_world_cam`` must be a matching ``(4, 4)``
+    or ``(T, 4, 4)`` camera-to-world homogeneous transform batch.
+
+    The operation is ``P_world = T_world_cam @ P_camera`` in homogeneous
+    coordinates.
+    """
+    joints = np.asarray(joints_3d_cam)
+    transforms = np.asarray(transform_world_cam)
+
+    batched_joints = joints.ndim == 3
+    if batched_joints:
+        if joints.shape[1:] != (21, 3):
+            raise ValueError(f"Expected joints shape (T, 21, 3), got {joints.shape}")
+        num_frames = joints.shape[0]
+        if transforms.ndim != 3 or transforms.shape != (num_frames, 4, 4):
+            raise ValueError(
+                f"Expected camera poses shape ({num_frames}, 4, 4), got {transforms.shape}"
+            )
+    else:
+        if joints.shape != (21, 3):
+            raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+        if transforms.shape != (4, 4):
+            raise ValueError(f"Expected camera pose shape (4, 4), got {transforms.shape}")
+
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("Camera joints must contain only finite numeric values.")
+    if not np.issubdtype(transforms.dtype, np.number) or not np.isfinite(transforms).all():
+        raise ValueError("Camera transforms must contain only finite numeric values.")
+
+    if batched_joints:
+        for transform in transforms:
+            invert_transform(transform)
+        homogeneous = np.concatenate(
+            (joints, np.ones((*joints.shape[:-1], 1), dtype=np.float64)),
+            axis=-1,
+        )
+        world_homogeneous = np.asarray(
+            np.einsum(
+                "tij,tpj->tpi",
+                transforms.astype(np.float64, copy=False),
+                homogeneous,
+            ),
+            dtype=np.float64,
+        )
+    else:
+        invert_transform(transforms)
+        homogeneous = np.concatenate(
+            (joints, np.ones((joints.shape[0], 1), dtype=np.float64)),
+            axis=-1,
+        )
+        world_homogeneous = np.asarray(
+            homogeneous @ transforms.astype(np.float64, copy=False).T,
+            dtype=np.float64,
+        )
+
+    return world_homogeneous[..., :3]
+
+
+def align_metric_depth_for_wrist(
+    joints_3d_cam: NDArray[np.floating],
+    wrist_uv: tuple[float, float],
+    depth_metric_m: NDArray[np.floating],
+    *,
+    patch_radius_px: int = 3,
+) -> NDArray[np.float64]:
+    """Shift camera-frame wrist joints so wrist Z matches the local metric depth median."""
+    joints = np.asarray(joints_3d_cam)
+    depth = np.asarray(depth_metric_m)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if depth.ndim != 2:
+        raise ValueError(f"Expected depth_metric_m shape (H, W), got {depth.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("Camera joints must contain only finite numeric values.")
+    if not np.issubdtype(depth.dtype, np.number) or not np.isfinite(depth).all():
+        raise ValueError("Metric depth must contain only finite numeric values.")
+    if (
+        isinstance(patch_radius_px, bool)
+        or not isinstance(patch_radius_px, (int, np.integer))
+        or patch_radius_px < 0
+    ):
+        raise ValueError(f"patch_radius_px must be a non-negative integer, got {patch_radius_px}")
+
+    u, v = wrist_uv
+    if not np.isfinite([u, v]).all():
+        raise ValueError("wrist_uv must contain finite coordinates.")
+    u_index = int(round(u))
+    v_index = int(round(v))
+    if not (0 <= u_index < depth.shape[1] and 0 <= v_index < depth.shape[0]):
+        raise ValueError(f"wrist_uv {wrist_uv} is outside depth map shape {depth.shape}.")
+
+    radius = int(patch_radius_px)
+    patch = depth[
+        max(0, v_index - radius) : min(depth.shape[0], v_index + radius + 1),
+        max(0, u_index - radius) : min(depth.shape[1], u_index + radius + 1),
+    ]
+    valid_depth = patch[np.isfinite(patch) & (patch > 0.0)]
+    if not len(valid_depth):
+        raise ValueError("Metric depth patch contains no positive finite samples.")
+
+    target_z = float(np.median(valid_depth))
+    aligned = joints.astype(np.float64, copy=True)
+    aligned[:, 2] += target_z - float(aligned[0, 2])
+    return aligned
