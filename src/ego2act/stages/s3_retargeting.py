@@ -119,3 +119,42 @@ def align_metric_depth_for_wrist(
     aligned = joints.astype(np.float64, copy=True)
     aligned[:, 2] += target_z - float(aligned[0, 2])
     return aligned
+
+
+def compute_tcp_midpoint(
+    joints_3d_world: NDArray[np.floating],
+    *,
+    visible_joints: NDArray[np.bool_] | None = None,
+) -> NDArray[np.float64]:
+    """Return the midpoint between thumb tip 4 and index tip 8 in world space.
+
+    When visibility is supplied, the two fingertip joints must both be visible.
+    The function fails explicitly for an occluded tip rather than returning a
+    misleading TCP estimate from only one finger.
+    """
+    joints = np.asarray(joints_3d_world)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("World joints must contain only finite numeric values.")
+
+    if visible_joints is not None:
+        visibility = np.asarray(visible_joints)
+        if visibility.shape != (21,):
+            raise ValueError(f"Expected visible_joints shape (21,), got {visibility.shape}")
+        if visibility.dtype != np.bool_:
+            raise ValueError("visible_joints must be a boolean array.")
+        if not visibility[4] or not visibility[8]:
+            occluded_tips = [
+                name
+                for index, name in ((4, "thumb tip"), (8, "index tip"))
+                if not visibility[index]
+            ]
+            raise ValueError(
+                f"Cannot compute TCP midpoint: occluded {' and '.join(occluded_tips)}."
+            )
+
+    return np.asarray(
+        (joints[4].astype(np.float64) + joints[8].astype(np.float64)) / 2.0,
+        dtype=np.float64,
+    )
