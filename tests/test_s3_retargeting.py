@@ -5,7 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ego2act.stages.s3_retargeting import align_metric_depth_for_wrist, compensate_ego_motion
+from ego2act.stages.s3_retargeting import (
+    align_metric_depth_for_wrist,
+    compensate_ego_motion,
+    compute_tcp_midpoint,
+)
 
 
 def test_stationary_world_hand_is_invariant_to_camera_motion() -> None:
@@ -133,3 +137,64 @@ def test_align_metric_depth_rejects_invalid_input(
             depth,
             patch_radius_px=patch_radius,
         )
+
+
+def test_compute_tcp_midpoint_uses_thumb_and_index_tips() -> None:
+    joints = np.zeros((21, 3), dtype=np.float32)
+    joints[4] = [0.2, 0.4, 0.6]
+    joints[8] = [0.6, 0.8, 1.0]
+
+    tcp = compute_tcp_midpoint(joints)
+
+    np.testing.assert_allclose(tcp, [0.4, 0.6, 0.8], atol=1e-7)
+    assert tcp.dtype == np.float64
+
+
+def test_compute_tcp_midpoint_accepts_visible_tip_mask() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [1.0, 0.0, 0.0]
+    joints[8] = [0.0, 1.0, 0.0]
+    visibility = np.ones(21, dtype=np.bool_)
+
+    tcp = compute_tcp_midpoint(joints, visible_joints=visibility)
+
+    np.testing.assert_array_equal(tcp, [0.5, 0.5, 0.0])
+
+
+@pytest.mark.parametrize(
+    ("visibility", "message"),
+    [
+        (np.zeros(21, dtype=np.bool_), "occluded thumb tip and index tip"),
+        (
+            np.array([True] * 8 + [False] + [True] * 12, dtype=np.bool_),
+            "occluded index tip",
+        ),
+        (
+            np.array([True] * 4 + [False] + [True] * 16, dtype=np.bool_),
+            "occluded thumb tip",
+        ),
+        (np.ones(20, dtype=np.bool_), "visible_joints shape"),
+        (np.ones(21, dtype=np.int64), "boolean array"),
+    ],
+)
+def test_compute_tcp_midpoint_rejects_occluded_or_invalid_visibility(
+    visibility: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_tcp_midpoint(np.zeros((21, 3)), visible_joints=visibility)
+
+
+@pytest.mark.parametrize(
+    ("joints", "message"),
+    [
+        (np.zeros((20, 3)), "joints shape"),
+        (np.full((21, 3), np.nan), "finite"),
+    ],
+)
+def test_compute_tcp_midpoint_rejects_invalid_joints(
+    joints: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_tcp_midpoint(joints)

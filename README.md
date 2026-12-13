@@ -155,6 +155,19 @@ joints_aligned = align_metric_depth_for_wrist(
 The patch median is used to reduce flying-pixel outliers. The function preserves each joint's relative Z offset
 and shifts the full hand skeleton to place the wrist at the median metric depth.
 
+### Parallel-Jaw TCP Midpoint
+
+Compute the gripper TCP from the thumb and index fingertips (MANO joints 4 and 8):
+
+```python
+from ego2act.stages.s3_retargeting import compute_tcp_midpoint
+
+tcp_world = compute_tcp_midpoint(joints_world, visible_joints=joint_visibility)
+```
+
+`visible_joints` is an optional boolean mask with one entry per joint. If either fingertip is occluded, the
+function raises `ValueError` rather than silently estimating an inaccurate TCP from a single tip.
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 
