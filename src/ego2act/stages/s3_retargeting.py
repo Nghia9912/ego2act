@@ -158,3 +158,48 @@ def compute_tcp_midpoint(
         (joints[4].astype(np.float64) + joints[8].astype(np.float64)) / 2.0,
         dtype=np.float64,
     )
+
+
+def compute_ee_pose(joints_3d_world: NDArray[np.floating]) -> NDArray[np.float64]:
+    """Construct a right-handed end-effector frame from a non-degenerate hand pose.
+
+    The parallel-jaw TCP is the midpoint between thumb and index fingertips.
+    The gripper Y axis points from the index tip to the thumb tip, and the
+    palm-forward Z axis is orthogonalized against Y with Gram-Schmidt.
+    """
+    joints = np.asarray(joints_3d_world)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("World joints must contain only finite numeric values.")
+
+    wrist = joints[0].astype(np.float64)
+    thumb_tip = joints[4].astype(np.float64)
+    index_mcp = joints[5].astype(np.float64)
+    index_tip = joints[8].astype(np.float64)
+    middle_mcp = joints[9].astype(np.float64)
+
+    y_vector = thumb_tip - index_tip
+    y_norm = float(np.linalg.norm(y_vector))
+    if y_norm <= 1e-8:
+        raise ValueError("Cannot construct end-effector frame: fingertip axis is degenerate.")
+    y_axis = y_vector / y_norm
+
+    palm_center = 0.5 * (index_mcp + middle_mcp)
+    forward_vector = palm_center - wrist
+    z_vector = forward_vector - np.dot(forward_vector, y_axis) * y_axis
+    z_norm = float(np.linalg.norm(z_vector))
+    if z_norm <= 1e-8:
+        raise ValueError("Cannot construct end-effector frame: palm-forward axis is degenerate.")
+    z_axis = z_vector / z_norm
+
+    x_vector = np.cross(y_axis, z_axis)
+    x_norm = float(np.linalg.norm(x_vector))
+    if x_norm <= 1e-8:
+        raise ValueError("Cannot construct end-effector frame: axes are degenerate.")
+    x_axis = x_vector / x_norm
+
+    transform = np.eye(4, dtype=np.float64)
+    transform[:3, :3] = np.column_stack((x_axis, y_axis, z_axis))
+    transform[:3, 3] = 0.5 * (thumb_tip + index_tip)
+    return transform

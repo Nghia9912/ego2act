@@ -168,6 +168,19 @@ tcp_world = compute_tcp_midpoint(joints_world, visible_joints=joint_visibility)
 `visible_joints` is an optional boolean mask with one entry per joint. If either fingertip is occluded, the
 function raises `ValueError` rather than silently estimating an inaccurate TCP from a single tip.
 
+### End-Effector Orientation
+
+Build a right-handed end-effector pose using the fingertip closing axis and a Gram-Schmidt-orthogonalized
+palm-forward axis:
+
+```python
+from ego2act.stages.s3_retargeting import compute_ee_pose
+
+transform_world_ee = compute_ee_pose(joints_world)
+```
+
+The pose uses joints 4 and 8 for TCP, joints 5 and 9 for palm direction, and joint 0 for wrist origin.
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 

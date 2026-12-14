@@ -8,6 +8,7 @@ import pytest
 from ego2act.stages.s3_retargeting import (
     align_metric_depth_for_wrist,
     compensate_ego_motion,
+    compute_ee_pose,
     compute_tcp_midpoint,
 )
 
@@ -198,3 +199,39 @@ def test_compute_tcp_midpoint_rejects_invalid_joints(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         compute_tcp_midpoint(joints)
+
+
+def test_compute_ee_pose_builds_orthonormal_right_handed_frame() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[0] = [0.0, 0.0, 0.0]
+    joints[4] = [0.04, 0.02, 0.0]
+    joints[5] = [-0.03, 0.02, 0.0]
+    joints[8] = [-0.04, 0.02, 0.0]
+    joints[9] = [-0.01, 0.04, 0.0]
+
+    transform = compute_ee_pose(joints)
+    rotation = transform[:3, :3]
+
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+    assert np.linalg.det(rotation) == pytest.approx(1.0, abs=1e-12)
+    np.testing.assert_allclose(transform[:3, 3], (joints[4] + joints[8]) / 2.0)
+    np.testing.assert_array_equal(transform[3], [0.0, 0.0, 0.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    ("joints", "message"),
+    [
+        (np.zeros((20, 3)), "joints shape"),
+        (np.full((21, 3), np.nan), "finite"),
+        (
+            np.zeros((21, 3)),
+            "fingertip axis is degenerate",
+        ),
+    ],
+)
+def test_compute_ee_pose_rejects_invalid_or_degenerate_joints(
+    joints: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_ee_pose(joints)
