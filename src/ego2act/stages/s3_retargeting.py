@@ -234,3 +234,41 @@ def compute_ee_pose(
     transform[:3, :3] = rotation
     transform[:3, 3] = 0.5 * (thumb_tip + index_tip)
     return transform
+
+
+def compute_gripper_openness(
+    joints_3d_world: NDArray[np.floating],
+    *,
+    min_aperture_m: float = 0.015,
+    max_aperture_m: float = 0.085,
+    contact_detected: bool = False,
+) -> float:
+    """Map fingertip distance to [0, 1], closing the gripper on detected contact.
+
+    The distance is linearly normalized between the configured aperture bounds
+    and clipped. A contact detection takes precedence and returns zero openness.
+    """
+    joints = np.asarray(joints_3d_world)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("World joints must contain only finite numeric values.")
+    if (
+        isinstance(min_aperture_m, (bool, np.bool_))
+        or not np.isfinite(min_aperture_m)
+        or min_aperture_m < 0.0
+    ):
+        raise ValueError("min_aperture_m must be a finite non-negative number.")
+    if (
+        isinstance(max_aperture_m, (bool, np.bool_))
+        or not np.isfinite(max_aperture_m)
+        or max_aperture_m <= min_aperture_m
+    ):
+        raise ValueError("max_aperture_m must be finite and greater than min_aperture_m.")
+    if not isinstance(contact_detected, (bool, np.bool_)):
+        raise ValueError("contact_detected must be a boolean.")
+    if contact_detected:
+        return 0.0
+
+    distance = float(np.linalg.norm(joints[4].astype(np.float64) - joints[8]))
+    return float(np.clip((distance - min_aperture_m) / (max_aperture_m - min_aperture_m), 0.0, 1.0))

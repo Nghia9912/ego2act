@@ -9,6 +9,7 @@ from ego2act.stages.s3_retargeting import (
     align_metric_depth_for_wrist,
     compensate_ego_motion,
     compute_ee_pose,
+    compute_gripper_openness,
     compute_tcp_midpoint,
 )
 
@@ -272,3 +273,57 @@ def test_compute_ee_pose_rejects_invalid_previous_rotation(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         compute_ee_pose(np.zeros((21, 3)), previous_rotation=previous_rotation)
+
+
+@pytest.mark.parametrize(
+    ("distance", "expected"),
+    [
+        (0.0, 0.0),
+        (0.015, 0.0),
+        (0.05, 0.5),
+        (0.085, 1.0),
+        (0.2, 1.0),
+    ],
+)
+def test_compute_gripper_openness_normalizes_and_clips_aperture(
+    distance: float,
+    expected: float,
+) -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [distance / 2.0, 0.0, 0.0]
+    joints[8] = [-distance / 2.0, 0.0, 0.0]
+
+    openness = compute_gripper_openness(joints)
+
+    assert openness == pytest.approx(expected)
+    assert 0.0 <= openness <= 1.0
+
+
+def test_compute_gripper_openness_contact_fusion_closes_gripper() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [0.04, 0.0, 0.0]
+    joints[8] = [-0.04, 0.0, 0.0]
+
+    assert compute_gripper_openness(joints) == pytest.approx((0.08 - 0.015) / 0.07)
+    assert compute_gripper_openness(joints, contact_detected=True) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("min_aperture_m", "max_aperture_m", "message"),
+    [
+        (-0.01, 0.085, "min_aperture_m"),
+        (0.1, 0.1, "max_aperture_m"),
+        (0.015, float("inf"), "max_aperture_m"),
+    ],
+)
+def test_compute_gripper_openness_rejects_invalid_options(
+    min_aperture_m: float,
+    max_aperture_m: float,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_gripper_openness(
+            np.zeros((21, 3)),
+            min_aperture_m=min_aperture_m,
+            max_aperture_m=max_aperture_m,
+        )

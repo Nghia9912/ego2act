@@ -183,6 +183,18 @@ The pose uses joints 4 and 8 for TCP, joints 5 and 9 for palm direction, and joi
 For near-closed or otherwise degenerate hand geometry, pass the prior frame's rotation as
 `previous_rotation`; without it, the helper raises `ValueError` rather than inventing an orientation.
 
+### Normalized Gripper Aperture
+
+Map the distance between thumb and index tips to a normalized gripper command. The default aperture
+bounds match `Stage3RetargetingConfig` (`0.015`–`0.085` m); a contact detection conservatively sets
+openness to zero:
+
+```python
+from ego2act.stages.s3_retargeting import compute_gripper_openness
+
+openness = compute_gripper_openness(joints_world, contact_detected=contact_detected)
+```
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 
