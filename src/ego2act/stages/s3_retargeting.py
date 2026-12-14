@@ -158,3 +158,117 @@ def compute_tcp_midpoint(
         (joints[4].astype(np.float64) + joints[8].astype(np.float64)) / 2.0,
         dtype=np.float64,
     )
+
+
+def compute_ee_pose(
+    joints_3d_world: NDArray[np.floating],
+    *,
+    previous_rotation: NDArray[np.floating] | None = None,
+) -> NDArray[np.float64]:
+    """Construct a right-handed end-effector frame from a hand pose.
+
+    The parallel-jaw TCP is the midpoint between thumb and index fingertips.
+    The gripper Y axis points from the index tip to the thumb tip, and the
+    palm-forward Z axis is orthogonalized against Y with Gram-Schmidt. If the
+    hand axes are degenerate, a valid previous rotation can preserve orientation.
+    """
+    joints = np.asarray(joints_3d_world)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("World joints must contain only finite numeric values.")
+
+    prior = None
+    if previous_rotation is not None:
+        prior = np.asarray(previous_rotation, dtype=np.float64)
+        if prior.shape != (3, 3):
+            raise ValueError(f"Expected previous_rotation shape (3, 3), got {prior.shape}")
+        if not np.isfinite(prior).all():
+            raise ValueError("previous_rotation must contain only finite numeric values.")
+        if (
+            not np.allclose(prior.T @ prior, np.eye(3), atol=1e-6)
+            or not np.isclose(np.linalg.det(prior), 1.0, atol=1e-6)
+        ):
+            raise ValueError("previous_rotation must be a proper orthonormal rotation.")
+
+    wrist = joints[0].astype(np.float64)
+    thumb_tip = joints[4].astype(np.float64)
+    index_mcp = joints[5].astype(np.float64)
+    index_tip = joints[8].astype(np.float64)
+    middle_mcp = joints[9].astype(np.float64)
+
+    y_vector = thumb_tip - index_tip
+    y_norm = float(np.linalg.norm(y_vector))
+    degenerate_axis = y_norm <= 1e-8
+    if not degenerate_axis:
+        y_axis = y_vector / y_norm
+        palm_center = 0.5 * (index_mcp + middle_mcp)
+        forward_vector = palm_center - wrist
+        z_vector = forward_vector - np.dot(forward_vector, y_axis) * y_axis
+        z_norm = float(np.linalg.norm(z_vector))
+        degenerate_axis = z_norm <= 1e-8
+
+    if degenerate_axis:
+        if prior is None:
+            raise ValueError(
+                "Cannot construct end-effector frame: hand axes are degenerate "
+                "and previous_rotation was not provided."
+            )
+        rotation = prior
+    else:
+        z_axis = z_vector / z_norm
+        x_vector = np.cross(y_axis, z_axis)
+        x_norm = float(np.linalg.norm(x_vector))
+        if x_norm <= 1e-8:
+            if prior is None:
+                raise ValueError(
+                    "Cannot construct end-effector frame: hand axes are degenerate "
+                    "and previous_rotation was not provided."
+                )
+            rotation = prior
+        else:
+            x_axis = x_vector / x_norm
+            rotation = np.column_stack((x_axis, y_axis, z_axis))
+
+    transform = np.eye(4, dtype=np.float64)
+    transform[:3, :3] = rotation
+    transform[:3, 3] = 0.5 * (thumb_tip + index_tip)
+    return transform
+
+
+def compute_gripper_openness(
+    joints_3d_world: NDArray[np.floating],
+    *,
+    min_aperture_m: float = 0.015,
+    max_aperture_m: float = 0.085,
+    contact_detected: bool = False,
+) -> float:
+    """Map fingertip distance to [0, 1], closing the gripper on detected contact.
+
+    The distance is linearly normalized between the configured aperture bounds
+    and clipped. A contact detection takes precedence and returns zero openness.
+    """
+    joints = np.asarray(joints_3d_world)
+    if joints.shape != (21, 3):
+        raise ValueError(f"Expected joints shape (21, 3), got {joints.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("World joints must contain only finite numeric values.")
+    if (
+        isinstance(min_aperture_m, (bool, np.bool_))
+        or not np.isfinite(min_aperture_m)
+        or min_aperture_m < 0.0
+    ):
+        raise ValueError("min_aperture_m must be a finite non-negative number.")
+    if (
+        isinstance(max_aperture_m, (bool, np.bool_))
+        or not np.isfinite(max_aperture_m)
+        or max_aperture_m <= min_aperture_m
+    ):
+        raise ValueError("max_aperture_m must be finite and greater than min_aperture_m.")
+    if not isinstance(contact_detected, (bool, np.bool_)):
+        raise ValueError("contact_detected must be a boolean.")
+    if contact_detected:
+        return 0.0
+
+    distance = float(np.linalg.norm(joints[4].astype(np.float64) - joints[8]))
+    return float(np.clip((distance - min_aperture_m) / (max_aperture_m - min_aperture_m), 0.0, 1.0))

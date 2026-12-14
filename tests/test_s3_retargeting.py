@@ -8,6 +8,8 @@ import pytest
 from ego2act.stages.s3_retargeting import (
     align_metric_depth_for_wrist,
     compensate_ego_motion,
+    compute_ee_pose,
+    compute_gripper_openness,
     compute_tcp_midpoint,
 )
 
@@ -198,3 +200,130 @@ def test_compute_tcp_midpoint_rejects_invalid_joints(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         compute_tcp_midpoint(joints)
+
+
+def test_compute_ee_pose_builds_orthonormal_right_handed_frame() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[0] = [0.0, 0.0, 0.0]
+    joints[4] = [0.04, 0.02, 0.0]
+    joints[5] = [-0.03, 0.02, 0.0]
+    joints[8] = [-0.04, 0.02, 0.0]
+    joints[9] = [-0.01, 0.04, 0.0]
+
+    transform = compute_ee_pose(joints)
+    rotation = transform[:3, :3]
+
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+    assert np.linalg.det(rotation) == pytest.approx(1.0, abs=1e-12)
+    np.testing.assert_allclose(transform[:3, 3], (joints[4] + joints[8]) / 2.0)
+    np.testing.assert_array_equal(transform[3], [0.0, 0.0, 0.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    ("joints", "message"),
+    [
+        (np.zeros((20, 3)), "joints shape"),
+        (np.full((21, 3), np.nan), "finite"),
+        (
+            np.zeros((21, 3)),
+            "hand axes are degenerate",
+        ),
+    ],
+)
+def test_compute_ee_pose_rejects_invalid_or_degenerate_joints(
+    joints: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_ee_pose(joints)
+
+
+def test_compute_ee_pose_uses_previous_rotation_for_degenerate_axes() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [0.02, 0.0, 0.0]
+    joints[8] = [-0.02, 0.0, 0.0]
+    joints[0] = [0.0, 0.0, 0.0]
+    joints[5] = [0.1, 0.0, 0.0]
+    joints[9] = [0.2, 0.0, 0.0]
+    previous_rotation = np.array(
+        [
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+    transform = compute_ee_pose(joints, previous_rotation=previous_rotation)
+
+    np.testing.assert_array_equal(transform[:3, :3], previous_rotation)
+    np.testing.assert_allclose(transform[:3, 3], (joints[4] + joints[8]) / 2.0)
+
+
+@pytest.mark.parametrize(
+    ("previous_rotation", "message"),
+    [
+        (np.eye(4), "previous_rotation shape"),
+        (np.full((3, 3), np.nan), "finite"),
+        (np.zeros((3, 3)), "proper orthonormal"),
+    ],
+)
+def test_compute_ee_pose_rejects_invalid_previous_rotation(
+    previous_rotation: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_ee_pose(np.zeros((21, 3)), previous_rotation=previous_rotation)
+
+
+@pytest.mark.parametrize(
+    ("distance", "expected"),
+    [
+        (0.0, 0.0),
+        (0.015, 0.0),
+        (0.05, 0.5),
+        (0.085, 1.0),
+        (0.2, 1.0),
+    ],
+)
+def test_compute_gripper_openness_normalizes_and_clips_aperture(
+    distance: float,
+    expected: float,
+) -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [distance / 2.0, 0.0, 0.0]
+    joints[8] = [-distance / 2.0, 0.0, 0.0]
+
+    openness = compute_gripper_openness(joints)
+
+    assert openness == pytest.approx(expected)
+    assert 0.0 <= openness <= 1.0
+
+
+def test_compute_gripper_openness_contact_fusion_closes_gripper() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [0.04, 0.0, 0.0]
+    joints[8] = [-0.04, 0.0, 0.0]
+
+    assert compute_gripper_openness(joints) == pytest.approx((0.08 - 0.015) / 0.07)
+    assert compute_gripper_openness(joints, contact_detected=True) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("min_aperture_m", "max_aperture_m", "message"),
+    [
+        (-0.01, 0.085, "min_aperture_m"),
+        (0.1, 0.1, "max_aperture_m"),
+        (0.015, float("inf"), "max_aperture_m"),
+    ],
+)
+def test_compute_gripper_openness_rejects_invalid_options(
+    min_aperture_m: float,
+    max_aperture_m: float,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_gripper_openness(
+            np.zeros((21, 3)),
+            min_aperture_m=min_aperture_m,
+            max_aperture_m=max_aperture_m,
+        )

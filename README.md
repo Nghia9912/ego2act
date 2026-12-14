@@ -168,6 +168,33 @@ tcp_world = compute_tcp_midpoint(joints_world, visible_joints=joint_visibility)
 `visible_joints` is an optional boolean mask with one entry per joint. If either fingertip is occluded, the
 function raises `ValueError` rather than silently estimating an inaccurate TCP from a single tip.
 
+### End-Effector Orientation
+
+Build a right-handed end-effector pose using the fingertip closing axis and a Gram-Schmidt-orthogonalized
+palm-forward axis:
+
+```python
+from ego2act.stages.s3_retargeting import compute_ee_pose
+
+transform_world_ee = compute_ee_pose(joints_world)
+```
+
+The pose uses joints 4 and 8 for TCP, joints 5 and 9 for palm direction, and joint 0 for wrist origin.
+For near-closed or otherwise degenerate hand geometry, pass the prior frame's rotation as
+`previous_rotation`; without it, the helper raises `ValueError` rather than inventing an orientation.
+
+### Normalized Gripper Aperture
+
+Map the distance between thumb and index tips to a normalized gripper command. The default aperture
+bounds match `Stage3RetargetingConfig` (`0.015`–`0.085` m); a contact detection conservatively sets
+openness to zero:
+
+```python
+from ego2act.stages.s3_retargeting import compute_gripper_openness
+
+openness = compute_gripper_openness(joints_world, contact_detected=contact_detected)
+```
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 
