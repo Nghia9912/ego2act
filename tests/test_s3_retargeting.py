@@ -225,7 +225,7 @@ def test_compute_ee_pose_builds_orthonormal_right_handed_frame() -> None:
         (np.full((21, 3), np.nan), "finite"),
         (
             np.zeros((21, 3)),
-            "fingertip axis is degenerate",
+            "hand axes are degenerate",
         ),
     ],
 )
@@ -235,3 +235,40 @@ def test_compute_ee_pose_rejects_invalid_or_degenerate_joints(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         compute_ee_pose(joints)
+
+
+def test_compute_ee_pose_uses_previous_rotation_for_degenerate_axes() -> None:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[4] = [0.02, 0.0, 0.0]
+    joints[8] = [-0.02, 0.0, 0.0]
+    joints[0] = [0.0, 0.0, 0.0]
+    joints[5] = [0.1, 0.0, 0.0]
+    joints[9] = [0.2, 0.0, 0.0]
+    previous_rotation = np.array(
+        [
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+    transform = compute_ee_pose(joints, previous_rotation=previous_rotation)
+
+    np.testing.assert_array_equal(transform[:3, :3], previous_rotation)
+    np.testing.assert_allclose(transform[:3, 3], (joints[4] + joints[8]) / 2.0)
+
+
+@pytest.mark.parametrize(
+    ("previous_rotation", "message"),
+    [
+        (np.eye(4), "previous_rotation shape"),
+        (np.full((3, 3), np.nan), "finite"),
+        (np.zeros((3, 3)), "proper orthonormal"),
+    ],
+)
+def test_compute_ee_pose_rejects_invalid_previous_rotation(
+    previous_rotation: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_ee_pose(np.zeros((21, 3)), previous_rotation=previous_rotation)

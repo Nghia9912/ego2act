@@ -180,6 +180,8 @@ transform_world_ee = compute_ee_pose(joints_world)
 ```
 
 The pose uses joints 4 and 8 for TCP, joints 5 and 9 for palm direction, and joint 0 for wrist origin.
+For near-closed or otherwise degenerate hand geometry, pass the prior frame's rotation as
+`previous_rotation`; without it, the helper raises `ValueError` rather than inventing an orientation.
 
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
