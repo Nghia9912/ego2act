@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from ego2act.core.rotations import rotation_matrix_to_quaternion
+from ego2act.core.config import Stage3RetargetingConfig
+from ego2act.core.interfaces import PipelineStage
+from ego2act.core.rotations import (
+    make_quaternion_sequence_continuous,
+    rotation_matrix_to_quaternion,
+)
 from ego2act.core.se3 import invert_transform
 
 
@@ -334,3 +339,107 @@ def compute_relative_se3_actions(
         actions[frame_index, 3:] = rotation_vector
 
     return actions
+
+
+class CoordinateStabilizationStage(PipelineStage):
+    """Stabilize hand joints and retarget them to a parallel-jaw EE trajectory."""
+
+    def __init__(self, config: Stage3RetargetingConfig | None = None) -> None:
+        self._config = config or Stage3RetargetingConfig()
+
+    @property
+    def name(self) -> str:
+        return "s3_coordinate_stabilization"
+
+    def load_model(self) -> None:
+        """Stage 3 uses NumPy geometry only and has no model resources to load."""
+
+    def run(self, inputs: dict[str, object]) -> dict[str, object]:
+        """Transform one episode of camera-frame hand joints into EE actions.
+
+        Required input keys are ``joints_3d_cam`` with shape ``(T, 21, 3)``
+        and ``transform_world_cam`` with shape ``(T, 4, 4)``. Optional
+        ``visible_joints`` and ``contact_detected`` arrays have shapes
+        ``(T, 21)`` and ``(T,)`` respectively.
+        """
+        if "joints_3d_cam" not in inputs:
+            raise ValueError("Missing required Stage 3 input: joints_3d_cam.")
+        if "transform_world_cam" not in inputs:
+            raise ValueError("Missing required Stage 3 input: transform_world_cam.")
+
+        joints_cam = np.asarray(inputs["joints_3d_cam"])
+        transforms_world_cam = np.asarray(inputs["transform_world_cam"])
+        if joints_cam.ndim != 3 or joints_cam.shape[1:] != (21, 3):
+            raise ValueError(f"Expected joints_3d_cam shape (T, 21, 3), got {joints_cam.shape}")
+        if joints_cam.shape[0] == 0:
+            raise ValueError("Stage 3 requires at least one hand frame.")
+        if transforms_world_cam.shape != (joints_cam.shape[0], 4, 4):
+            raise ValueError(
+                "Expected transform_world_cam shape "
+                f"({joints_cam.shape[0]}, 4, 4), got {transforms_world_cam.shape}"
+            )
+
+        visible_joints = None
+        if "visible_joints" in inputs:
+            visible_joints = np.asarray(inputs["visible_joints"])
+            if visible_joints.shape != (joints_cam.shape[0], 21):
+                raise ValueError(
+                    f"Expected visible_joints shape ({joints_cam.shape[0]}, 21), "
+                    f"got {visible_joints.shape}"
+                )
+            if visible_joints.dtype != np.bool_:
+                raise ValueError("visible_joints must be a boolean array.")
+
+        contact_detected = np.zeros(joints_cam.shape[0], dtype=np.bool_)
+        if "contact_detected" in inputs:
+            contact_detected = np.asarray(inputs["contact_detected"])
+            if contact_detected.shape != (joints_cam.shape[0],):
+                raise ValueError(
+                    f"Expected contact_detected shape ({joints_cam.shape[0]},), "
+                    f"got {contact_detected.shape}"
+                )
+            if contact_detected.dtype != np.bool_:
+                raise ValueError("contact_detected must be a boolean array.")
+
+        joints_world = compensate_ego_motion(joints_cam, transforms_world_cam)
+        transforms_world_ee = np.empty((len(joints_world), 4, 4), dtype=np.float64)
+        gripper_openness = np.empty(len(joints_world), dtype=np.float64)
+        previous_rotation: NDArray[np.float64] | None = None
+        for frame_index, frame_joints in enumerate(joints_world):
+            if visible_joints is not None and (
+                not visible_joints[frame_index, 4] or not visible_joints[frame_index, 8]
+            ):
+                raise ValueError(
+                    f"Cannot retarget frame {frame_index}: thumb tip or index tip is occluded."
+                )
+            transform_world_ee = compute_ee_pose(
+                frame_joints,
+                previous_rotation=previous_rotation,
+            )
+            transforms_world_ee[frame_index] = transform_world_ee
+            previous_rotation = transform_world_ee[:3, :3]
+            gripper_openness[frame_index] = compute_gripper_openness(
+                frame_joints,
+                min_aperture_m=self._config.gripper_min_aperture_m,
+                max_aperture_m=self._config.gripper_max_aperture_m,
+                contact_detected=bool(contact_detected[frame_index]),
+            )
+
+        orientations_xyzw = np.stack(
+            [
+                rotation_matrix_to_quaternion(transform[:3, :3])
+                for transform in transforms_world_ee
+            ]
+        )
+        orientations_xyzw = make_quaternion_sequence_continuous(orientations_xyzw)
+        return {
+            "joints_3d_world": joints_world,
+            "transforms_world_ee": transforms_world_ee,
+            "positions_m": transforms_world_ee[:, :3, 3].copy(),
+            "orientations_xyzw": orientations_xyzw,
+            "gripper_openness": gripper_openness,
+            "actions_se3": compute_relative_se3_actions(transforms_world_ee),
+        }
+
+    def unload(self) -> None:
+        """Stage 3 uses NumPy geometry only and has no model resources to release."""

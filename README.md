@@ -209,6 +209,28 @@ For each consecutive pair, the helper computes `log(T_t^-1 @ T_(t+1))` in the fr
 `[rho_x, rho_y, rho_z, phi_x, phi_y, phi_z]`. The result has `T - 1` rows; gripper openness remains a
 separate signal. A one-pose sequence returns an empty `(0, 6)` array.
 
+### Coordinate Stabilization Pipeline Stage
+
+Run the Stage 3 geometry as a `PipelineStage` using batched camera-frame joints and camera-to-world poses:
+
+```python
+from ego2act.stages import CoordinateStabilizationStage
+
+stage = CoordinateStabilizationStage()
+outputs = stage.run(
+    {
+        "joints_3d_cam": joints_camera,  # (T, 21, 3)
+        "transform_world_cam": camera_poses,  # (T, 4, 4)
+        "visible_joints": visibility,  # optional, (T, 21) bool
+        "contact_detected": contacts,  # optional, (T,) bool
+    }
+)
+```
+
+The stage returns world-frame joints, end-effector transforms and position/quaternion trajectory arrays,
+normalized gripper openness, and `(T - 1, 6)` relative SE(3) actions. It uses no model resources, so its
+`load_model()` and `unload()` lifecycle hooks are no-ops.
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 

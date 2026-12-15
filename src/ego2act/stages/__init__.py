@@ -1,6 +1,7 @@
 """Pipeline stage implementations."""
 
 from ego2act.stages.s3_retargeting import (
+    CoordinateStabilizationStage,
     align_metric_depth_for_wrist,
     compensate_ego_motion,
     compute_ee_pose,
@@ -10,6 +11,7 @@ from ego2act.stages.s3_retargeting import (
 )
 
 __all__ = [
+    "CoordinateStabilizationStage",
     "align_metric_depth_for_wrist",
     "compensate_ego_motion",
     "compute_ee_pose",
