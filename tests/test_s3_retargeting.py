@@ -6,10 +6,12 @@ import numpy as np
 import pytest
 
 from ego2act.stages.s3_retargeting import (
+    CoordinateStabilizationStage,
     align_metric_depth_for_wrist,
     compensate_ego_motion,
     compute_ee_pose,
     compute_gripper_openness,
+    compute_relative_se3_actions,
     compute_tcp_midpoint,
 )
 
@@ -326,4 +328,178 @@ def test_compute_gripper_openness_rejects_invalid_options(
             np.zeros((21, 3)),
             min_aperture_m=min_aperture_m,
             max_aperture_m=max_aperture_m,
+        )
+
+
+def test_compute_relative_se3_actions_returns_body_frame_twists() -> None:
+    angle = np.pi / 2.0
+    current = np.eye(4)
+    current[:3, :3] = [
+        [np.cos(angle), -np.sin(angle), 0.0],
+        [np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    current[:3, 3] = [1.0, -2.0, 0.5]
+    next_pose = current.copy()
+    next_pose[:3, 3] += current[:3, :3] @ np.array([0.1, 0.0, 0.0])
+
+    actions = compute_relative_se3_actions(np.stack([current, next_pose]))
+
+    assert actions.shape == (1, 6)
+    np.testing.assert_allclose(actions[0], [0.1, 0.0, 0.0, 0.0, 0.0, 0.0], atol=1e-12)
+    assert actions.dtype == np.float64
+
+
+def test_compute_relative_se3_actions_uses_se3_log_translation_component() -> None:
+    angle = np.pi / 2.0
+    relative = np.eye(4)
+    relative[:3, :3] = [
+        [np.cos(angle), -np.sin(angle), 0.0],
+        [np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    relative[:3, 3] = [0.2, 0.1, 0.3]
+    expected_coefficient = 1.0 / (angle * angle) - 1.0 / (2.0 * angle)
+    expected_scale = 1.0 - expected_coefficient * angle * angle
+    expected_translation_twist = [
+        expected_scale * 0.2 + 0.1 * angle / 2.0,
+        expected_scale * 0.1 - 0.2 * angle / 2.0,
+        0.3,
+    ]
+
+    action = compute_relative_se3_actions(np.stack([np.eye(4), relative]))[0]
+
+    np.testing.assert_allclose(
+        action,
+        [*expected_translation_twist, 0.0, 0.0, angle],
+        atol=1e-12,
+    )
+
+
+def test_compute_relative_se3_actions_handles_single_pose_and_near_pi_rotation() -> None:
+    empty_actions = compute_relative_se3_actions(np.eye(4)[np.newaxis, ...])
+    assert empty_actions.shape == (0, 6)
+
+    near_pi = np.eye(4)
+    near_pi[:3, :3] = [
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, -1.0],
+    ]
+    actions = compute_relative_se3_actions(np.stack([np.eye(4), near_pi]))
+    np.testing.assert_allclose(np.linalg.norm(actions[0, 3:]), np.pi, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("transforms", "message"),
+    [
+        (np.empty((0, 4, 4)), "at least one pose"),
+        (np.eye(4), "shape"),
+        (np.stack([np.eye(4), np.full((4, 4), np.nan)]), "finite"),
+        (
+            np.stack([np.eye(4), np.diag([1.0, 1.0, 2.0, 1.0])]),
+            "proper orthonormal",
+        ),
+    ],
+)
+def test_compute_relative_se3_actions_rejects_invalid_transforms(
+    transforms: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_relative_se3_actions(transforms)
+
+
+def _make_retargetable_hand_pose() -> np.ndarray:
+    joints = np.zeros((21, 3), dtype=np.float64)
+    joints[0] = [0.0, 0.0, 0.0]
+    joints[4] = [0.04, 0.02, 0.0]
+    joints[5] = [-0.03, 0.02, 0.0]
+    joints[8] = [-0.04, 0.02, 0.0]
+    joints[9] = [-0.01, 0.04, 0.0]
+    return joints
+
+
+def test_coordinate_stabilization_stage_runs_pipeline_contract() -> None:
+    joints_first = _make_retargetable_hand_pose()
+    joints_second = joints_first + np.array([0.1, 0.0, 0.0])
+    transforms_world_cam = np.repeat(np.eye(4)[np.newaxis, ...], 2, axis=0)
+    transforms_world_cam[1, 0, 3] = 0.2
+    joints_cam = np.stack([joints_first, joints_second])
+    joints_cam[1, :, 0] -= 0.2
+    contacts = np.array([False, True], dtype=np.bool_)
+    visibility = np.ones((2, 21), dtype=np.bool_)
+
+    stage = CoordinateStabilizationStage()
+    stage.load_model()
+    outputs = stage.run(
+        {
+            "joints_3d_cam": joints_cam,
+            "transform_world_cam": transforms_world_cam,
+            "visible_joints": visibility,
+            "contact_detected": contacts,
+        }
+    )
+    stage.unload()
+
+    assert stage.name == "s3_coordinate_stabilization"
+    np.testing.assert_allclose(outputs["joints_3d_world"], np.stack([joints_first, joints_second]))
+    np.testing.assert_allclose(
+        outputs["positions_m"],
+        [[0.0, 0.02, 0.0], [0.1, 0.02, 0.0]],
+        atol=1e-12,
+    )
+    np.testing.assert_allclose(outputs["gripper_openness"], [(0.08 - 0.015) / 0.07, 0.0])
+    assert outputs["orientations_xyzw"].shape == (2, 4)
+    assert outputs["actions_se3"].shape == (1, 6)
+    assert np.dot(outputs["orientations_xyzw"][0], outputs["orientations_xyzw"][1]) >= 0.0
+
+
+@pytest.mark.parametrize(
+    ("inputs", "message"),
+    [
+        ({}, "joints_3d_cam"),
+        (
+            {
+                "joints_3d_cam": np.zeros((21, 3)),
+                "transform_world_cam": np.eye(4),
+            },
+            "joints_3d_cam shape",
+        ),
+        (
+            {
+                "joints_3d_cam": np.empty((0, 21, 3)),
+                "transform_world_cam": np.empty((0, 4, 4)),
+            },
+            "at least one hand frame",
+        ),
+        (
+            {
+                "joints_3d_cam": np.zeros((1, 21, 3)),
+                "transform_world_cam": np.eye(4)[np.newaxis, ...],
+                "contact_detected": np.array([0]),
+            },
+            "contact_detected must be a boolean array",
+        ),
+    ],
+)
+def test_coordinate_stabilization_stage_rejects_invalid_inputs(
+    inputs: dict[str, object],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        CoordinateStabilizationStage().run(inputs)
+
+
+def test_coordinate_stabilization_stage_rejects_occluded_fingertip() -> None:
+    visibility = np.ones((1, 21), dtype=np.bool_)
+    visibility[0, 4] = False
+
+    with pytest.raises(ValueError, match="frame 0.*occluded"):
+        CoordinateStabilizationStage().run(
+            {
+                "joints_3d_cam": _make_retargetable_hand_pose()[np.newaxis, ...],
+                "transform_world_cam": np.eye(4)[np.newaxis, ...],
+                "visible_joints": visibility,
+            }
         )
