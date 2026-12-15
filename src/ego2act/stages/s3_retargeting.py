@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+from ego2act.core.rotations import rotation_matrix_to_quaternion
 from ego2act.core.se3 import invert_transform
 
 
@@ -272,3 +273,64 @@ def compute_gripper_openness(
 
     distance = float(np.linalg.norm(joints[4].astype(np.float64) - joints[8]))
     return float(np.clip((distance - min_aperture_m) / (max_aperture_m - min_aperture_m), 0.0, 1.0))
+
+
+def compute_relative_se3_actions(
+    transforms_world_ee: NDArray[np.floating],
+) -> NDArray[np.float64]:
+    """Return one 6D SE(3) logarithm for each consecutive end-effector pose pair.
+
+    Each row is ``[rho_x, rho_y, rho_z, phi_x, phi_y, phi_z]`` for
+    ``log(T_t^-1 @ T_(t+1))``, expressed in the end-effector frame at time t.
+    ``rho`` is the translational component of the SE(3) twist, not the raw
+    translation of the relative transform. A sequence of one pose returns an
+    empty ``(0, 6)`` action array.
+    """
+    transforms = np.asarray(transforms_world_ee)
+    if transforms.ndim != 3 or transforms.shape[1:] != (4, 4):
+        raise ValueError(
+            f"Expected transforms_world_ee shape (T, 4, 4), got {transforms.shape}"
+        )
+    if transforms.shape[0] == 0:
+        raise ValueError("transforms_world_ee must contain at least one pose.")
+
+    for transform in transforms:
+        invert_transform(transform)
+    validated = transforms.astype(np.float64, copy=False)
+    actions = np.empty((len(validated) - 1, 6), dtype=np.float64)
+    identity = np.eye(3, dtype=np.float64)
+
+    for frame_index in range(len(validated) - 1):
+        current_inverse = invert_transform(validated[frame_index])
+        relative = current_inverse @ validated[frame_index + 1]
+        quaternion = rotation_matrix_to_quaternion(relative[:3, :3])
+        quaternion_vector = quaternion[:3]
+        quaternion_vector_norm = float(np.linalg.norm(quaternion_vector))
+        if quaternion_vector_norm <= 1e-12:
+            rotation_vector = np.zeros(3, dtype=np.float64)
+        else:
+            angle = 2.0 * np.arctan2(quaternion_vector_norm, quaternion[3])
+            rotation_vector = quaternion_vector * (angle / quaternion_vector_norm)
+
+        angle = float(np.linalg.norm(rotation_vector))
+        if angle <= 1e-8:
+            coefficient = 1.0 / 12.0 + angle * angle / 720.0
+        else:
+            coefficient = (
+                1.0 - 0.5 * angle / np.tan(0.5 * angle)
+            ) / (angle * angle)
+        x, y, z = rotation_vector
+        skew = np.array(
+            [
+                [0.0, -z, y],
+                [z, 0.0, -x],
+                [-y, x, 0.0],
+            ],
+            dtype=np.float64,
+        )
+        inverse_left_jacobian = identity - 0.5 * skew + coefficient * (skew @ skew)
+        translation_twist = inverse_left_jacobian @ relative[:3, 3]
+        actions[frame_index, :3] = translation_twist
+        actions[frame_index, 3:] = rotation_vector
+
+    return actions

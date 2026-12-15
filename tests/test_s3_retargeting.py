@@ -10,6 +10,7 @@ from ego2act.stages.s3_retargeting import (
     compensate_ego_motion,
     compute_ee_pose,
     compute_gripper_openness,
+    compute_relative_se3_actions,
     compute_tcp_midpoint,
 )
 
@@ -327,3 +328,82 @@ def test_compute_gripper_openness_rejects_invalid_options(
             min_aperture_m=min_aperture_m,
             max_aperture_m=max_aperture_m,
         )
+
+
+def test_compute_relative_se3_actions_returns_body_frame_twists() -> None:
+    angle = np.pi / 2.0
+    current = np.eye(4)
+    current[:3, :3] = [
+        [np.cos(angle), -np.sin(angle), 0.0],
+        [np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    current[:3, 3] = [1.0, -2.0, 0.5]
+    next_pose = current.copy()
+    next_pose[:3, 3] += current[:3, :3] @ np.array([0.1, 0.0, 0.0])
+
+    actions = compute_relative_se3_actions(np.stack([current, next_pose]))
+
+    assert actions.shape == (1, 6)
+    np.testing.assert_allclose(actions[0], [0.1, 0.0, 0.0, 0.0, 0.0, 0.0], atol=1e-12)
+    assert actions.dtype == np.float64
+
+
+def test_compute_relative_se3_actions_uses_se3_log_translation_component() -> None:
+    angle = np.pi / 2.0
+    relative = np.eye(4)
+    relative[:3, :3] = [
+        [np.cos(angle), -np.sin(angle), 0.0],
+        [np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    relative[:3, 3] = [0.2, 0.1, 0.3]
+    expected_coefficient = 1.0 / (angle * angle) - 1.0 / (2.0 * angle)
+    expected_scale = 1.0 - expected_coefficient * angle * angle
+    expected_translation_twist = [
+        expected_scale * 0.2 + 0.1 * angle / 2.0,
+        expected_scale * 0.1 - 0.2 * angle / 2.0,
+        0.3,
+    ]
+
+    action = compute_relative_se3_actions(np.stack([np.eye(4), relative]))[0]
+
+    np.testing.assert_allclose(
+        action,
+        [*expected_translation_twist, 0.0, 0.0, angle],
+        atol=1e-12,
+    )
+
+
+def test_compute_relative_se3_actions_handles_single_pose_and_near_pi_rotation() -> None:
+    empty_actions = compute_relative_se3_actions(np.eye(4)[np.newaxis, ...])
+    assert empty_actions.shape == (0, 6)
+
+    near_pi = np.eye(4)
+    near_pi[:3, :3] = [
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, -1.0],
+    ]
+    actions = compute_relative_se3_actions(np.stack([np.eye(4), near_pi]))
+    np.testing.assert_allclose(np.linalg.norm(actions[0, 3:]), np.pi, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("transforms", "message"),
+    [
+        (np.empty((0, 4, 4)), "at least one pose"),
+        (np.eye(4), "shape"),
+        (np.stack([np.eye(4), np.full((4, 4), np.nan)]), "finite"),
+        (
+            np.stack([np.eye(4), np.diag([1.0, 1.0, 2.0, 1.0])]),
+            "proper orthonormal",
+        ),
+    ],
+)
+def test_compute_relative_se3_actions_rejects_invalid_transforms(
+    transforms: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compute_relative_se3_actions(transforms)

@@ -195,6 +195,20 @@ from ego2act.stages.s3_retargeting import compute_gripper_openness
 openness = compute_gripper_openness(joints_world, contact_detected=contact_detected)
 ```
 
+### Relative SE(3) Actions
+
+Convert a sequence of world-frame end-effector transforms to per-transition 6D twists:
+
+```python
+from ego2act.stages.s3_retargeting import compute_relative_se3_actions
+
+actions_se3 = compute_relative_se3_actions(transforms_world_ee)
+```
+
+For each consecutive pair, the helper computes `log(T_t^-1 @ T_(t+1))` in the frame at `t`, returning
+`[rho_x, rho_y, rho_z, phi_x, phi_y, phi_z]`. The result has `T - 1` rows; gripper openness remains a
+separate signal. A one-pose sequence returns an empty `(0, 6)` array.
+
 Run the Rerun demo to inspect the hand skeleton, camera motion, contact state, and camera-fixed versus
 ego-motion-compensated wrist paths. It opens the Viewer and saves a recording by default:
 
