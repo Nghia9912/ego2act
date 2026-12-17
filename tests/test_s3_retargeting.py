@@ -109,12 +109,15 @@ def test_align_metric_depth_uses_median_and_shifts_all_joints() -> None:
     depth = np.ones((5, 5), dtype=np.float32)
     depth[:, :] = 2.0
     depth[1, 1] = 20.0
+    depth[1, 2] = 1000.0
+    depth[2, 1] = 0.01
+    depth[2, 2] = 0.0
 
     aligned = align_metric_depth_for_wrist(
         joints,
         wrist_uv=(2.0, 2.0),
         depth_metric_m=depth,
-        patch_radius_px=1,
+        patch_radius_px=2,
     )
 
     assert aligned.dtype == np.float64
