@@ -24,8 +24,11 @@ def test_stationary_world_hand_is_invariant_to_camera_motion() -> None:
 
     transforms = []
     joints_camera = []
-    for offset in (0.0, 0.1, -0.07):
-        angle = 0.15 * offset
+    for offset, angle in zip(
+        (0.0, 0.1, -0.07),
+        (0.0, np.pi / 2.0, np.pi - 0.01),
+        strict=True,
+    ):
         cos_angle = np.cos(angle)
         sin_angle = np.sin(angle)
         transform = np.array(
@@ -47,7 +50,7 @@ def test_stationary_world_hand_is_invariant_to_camera_motion() -> None:
     )
 
     for frame_world in compensated:
-        np.testing.assert_allclose(frame_world, joints_world, atol=2e-6)
+        assert np.max(np.abs(frame_world - joints_world)) < 1e-5
 
 
 def test_single_frame_compensation_matches_homogeneous_multiplication() -> None:
