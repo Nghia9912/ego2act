@@ -51,31 +51,43 @@ def compensate_ego_motion(
         raise ValueError("Camera transforms must contain only finite numeric values.")
 
     if batched_joints:
-        for transform in transforms:
-            invert_transform(transform)
-        homogeneous = np.concatenate(
-            (joints, np.ones((*joints.shape[:-1], 1), dtype=np.float64)),
-            axis=-1,
-        )
-        world_homogeneous = np.asarray(
+        transforms_float = transforms.astype(np.float64, copy=False)
+        if not np.allclose(
+            transforms_float[:, 3, :],
+            [0.0, 0.0, 0.0, 1.0],
+            atol=1e-7,
+        ):
+            raise ValueError("Transform must have homogeneous bottom row [0, 0, 0, 1].")
+        rotations = transforms_float[:, :3, :3]
+        if not np.allclose(
+            np.swapaxes(rotations, 1, 2) @ rotations,
+            np.eye(3),
+            atol=1e-5,
+        ) or not np.allclose(
+            np.linalg.det(rotations),
+            1.0,
+            atol=1e-5,
+        ):
+            raise ValueError("Rotation must be a proper orthonormal matrix.")
+        world_points = np.asarray(
             np.einsum(
                 "tij,tpj->tpi",
-                transforms.astype(np.float64, copy=False),
-                homogeneous,
+                rotations,
+                joints.astype(np.float64, copy=False),
             ),
             dtype=np.float64,
         )
-    else:
-        invert_transform(transforms)
-        homogeneous = np.concatenate(
-            (joints, np.ones((joints.shape[0], 1), dtype=np.float64)),
-            axis=-1,
-        )
-        world_homogeneous = np.asarray(
-            homogeneous @ transforms.astype(np.float64, copy=False).T,
-            dtype=np.float64,
-        )
+        return world_points + transforms_float[:, np.newaxis, :3, 3]
 
+    invert_transform(transforms)
+    homogeneous = np.concatenate(
+        (joints, np.ones((joints.shape[0], 1), dtype=np.float64)),
+        axis=-1,
+    )
+    world_homogeneous = np.asarray(
+        homogeneous @ transforms.astype(np.float64, copy=False).T,
+        dtype=np.float64,
+    )
     return world_homogeneous[..., :3]
 
 

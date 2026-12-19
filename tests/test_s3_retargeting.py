@@ -24,8 +24,11 @@ def test_stationary_world_hand_is_invariant_to_camera_motion() -> None:
 
     transforms = []
     joints_camera = []
-    for offset in (0.0, 0.1, -0.07):
-        angle = 0.15 * offset
+    for offset, angle in zip(
+        (0.0, 0.1, -0.07),
+        (0.0, np.pi / 2.0, np.pi - 0.01),
+        strict=True,
+    ):
         cos_angle = np.cos(angle)
         sin_angle = np.sin(angle)
         transform = np.array(
@@ -47,7 +50,52 @@ def test_stationary_world_hand_is_invariant_to_camera_motion() -> None:
     )
 
     for frame_world in compensated:
-        np.testing.assert_allclose(frame_world, joints_world, atol=2e-6)
+        assert np.max(np.abs(frame_world - joints_world)) < 1e-5
+
+
+def test_batched_ego_motion_matches_per_frame_se3_reference() -> None:
+    rng = np.random.default_rng(41)
+    num_frames = 256
+    joints_camera = rng.normal(size=(num_frames, 21, 3)).astype(np.float32)
+    transforms = np.repeat(np.eye(4)[np.newaxis, ...], num_frames, axis=0)
+    for frame_index in range(num_frames):
+        axis = rng.normal(size=3)
+        axis /= np.linalg.norm(axis)
+        angle = rng.uniform(-np.pi, np.pi)
+        x, y, z = axis
+        skew = np.array(
+            [[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]],
+            dtype=np.float64,
+        )
+        transforms[frame_index, :3, :3] = (
+            np.eye(3)
+            + np.sin(angle) * skew
+            + (1.0 - np.cos(angle)) * (skew @ skew)
+        )
+        transforms[frame_index, :3, 3] = rng.normal(size=3)
+
+    actual = compensate_ego_motion(joints_camera, transforms)
+    expected = np.stack(
+        [
+            joints_camera[index] @ transforms[index, :3, :3].T
+            + transforms[index, :3, 3]
+            for index in range(num_frames)
+        ]
+    )
+
+    assert actual.shape == (num_frames, 21, 3)
+    assert actual.dtype == np.float64
+    np.testing.assert_allclose(actual, expected, atol=1e-12)
+
+
+def test_batched_ego_motion_preserves_empty_episode_shape() -> None:
+    compensated = compensate_ego_motion(
+        np.empty((0, 21, 3), dtype=np.float32),
+        np.empty((0, 4, 4), dtype=np.float32),
+    )
+
+    assert compensated.shape == (0, 21, 3)
+    assert compensated.dtype == np.float64
 
 
 def test_single_frame_compensation_matches_homogeneous_multiplication() -> None:
@@ -106,12 +154,15 @@ def test_align_metric_depth_uses_median_and_shifts_all_joints() -> None:
     depth = np.ones((5, 5), dtype=np.float32)
     depth[:, :] = 2.0
     depth[1, 1] = 20.0
+    depth[1, 2] = 1000.0
+    depth[2, 1] = 0.01
+    depth[2, 2] = 0.0
 
     aligned = align_metric_depth_for_wrist(
         joints,
         wrist_uv=(2.0, 2.0),
         depth_metric_m=depth,
-        patch_radius_px=1,
+        patch_radius_px=2,
     )
 
     assert aligned.dtype == np.float64

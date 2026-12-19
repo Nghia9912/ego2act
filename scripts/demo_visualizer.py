@@ -16,6 +16,7 @@ from ego2act.simulation import (  # noqa: E402
     SyntheticEpisode,
     generate_synthetic_pick_and_place,
 )
+from ego2act.stages.s3_retargeting import CoordinateStabilizationStage  # noqa: E402
 from ego2act.visualizer.coordinates import rdf_pose_to_rub, rdf_to_rub  # noqa: E402
 from ego2act.visualizer.rerun import RerunLogger  # noqa: E402
 
@@ -32,6 +33,9 @@ def _log_episode(episode: SyntheticEpisode) -> None:
     rr.log("world", rr.ViewCoordinates.RUB, static=True)
     world_wrist_positions: list[np.ndarray] = []
     camera_fixed_wrist_positions: list[np.ndarray] = []
+    joints_camera_rub: list[np.ndarray] = []
+    camera_poses_rub: list[np.ndarray] = []
+    contact_flags: list[bool] = []
     initial_camera_pose = episode.frames[0].camera_pose
     if initial_camera_pose is None:
         raise ValueError("Synthetic episode frame is missing its camera pose.")
@@ -46,6 +50,9 @@ def _log_episode(episode: SyntheticEpisode) -> None:
         rotation_world_cam = transform_world_cam[:3, :3]
         translation_world_cam = transform_world_cam[:3, 3]
         joints_cam = rdf_to_rub(hand.joints_3d_cam)
+        joints_camera_rub.append(joints_cam)
+        camera_poses_rub.append(transform_world_cam)
+        contact_flags.append(hand.in_contact)
         joints_world = joints_cam @ rotation_world_cam.T + translation_world_cam
         world_wrist_positions.append(joints_world[0])
 
@@ -79,6 +86,45 @@ def _log_episode(episode: SyntheticEpisode) -> None:
         )
         rr.log("world/hand/contact", rr.Scalars(float(hand.in_contact)))
 
+    stage = CoordinateStabilizationStage()
+    stage.load_model()
+    try:
+        stage_outputs = stage.run(
+            {
+                "joints_3d_cam": np.stack(joints_camera_rub),
+                "transform_world_cam": np.stack(camera_poses_rub),
+                "visible_joints": np.ones((len(episode.frames), 21), dtype=np.bool_),
+                "contact_detected": np.asarray(contact_flags, dtype=np.bool_),
+            }
+        )
+    finally:
+        stage.unload()
+    stabilized_positions = np.asarray(stage_outputs["positions_m"], dtype=np.float32)
+
+    for frame_index, frame in enumerate(episode.frames):
+        rr.set_time("frame", sequence=frame.frame_index)
+        rr.log(
+            "world/hand/stabilized_tcp",
+            rr.Points3D(
+                positions=[stabilized_positions[frame_index]],
+                colors=[(255, 215, 70)],
+                radii=0.012,
+                labels=["Stage 3 stabilized TCP"],
+            ),
+        )
+        rr.log(
+            "world/hand/stabilized_end_effector",
+            rr.Transform3D(
+                mat3x3=np.asarray(stage_outputs["transforms_world_ee"])[frame_index, :3, :3],
+                translation=stabilized_positions[frame_index],
+                relation=rr.TransformRelation.ParentFromChild,
+            ),
+        )
+        rr.log(
+            "world/hand/stabilized_gripper",
+            rr.Scalars(float(np.asarray(stage_outputs["gripper_openness"])[frame_index])),
+        )
+
     rr.log(
         "world/hand/wrist_trajectory/camera_fixed_assumption",
         rr.LineStrips3D(
@@ -95,6 +141,15 @@ def _log_episode(episode: SyntheticEpisode) -> None:
             colors=[(40, 170, 210)],
             radii=0.005,
             labels=["Ego-motion compensated"],
+        ),
+    )
+    rr.log(
+        "world/hand/tcp_trajectory/stabilized_stage3",
+        rr.LineStrips3D(
+            strips=[stabilized_positions],
+            colors=[(255, 215, 70)],
+            radii=0.006,
+            labels=["Stage 3 stabilized TCP"],
         ),
     )
 
