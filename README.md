@@ -246,6 +246,14 @@ end-effector transform, and gripper-openness scalar alongside wrist and camera-m
 See the [Rerun visualizer guide](docs/rerun-visualizer.md) for Viewer controls,
 coordinate conventions, and demo color meanings.
 
+### MuJoCo Panda Model
+
+Stage 4's default MJCF scene is bundled at
+[`configs/robot_embodiments/franka_emika_panda/scene.xml`](configs/robot_embodiments/franka_emika_panda/scene.xml).
+The Franka model and referenced mesh assets are from MuJoCo Menagerie and are licensed under Apache-2.0;
+see its [source and license notes](configs/robot_embodiments/franka_emika_panda/SOURCE.md).
+The runtime dependencies include MuJoCo, Mink, qpsolvers, and the DAQP QP backend.
+
 ## References & Technologies
 
 The project builds upon the following research and open-source tools:
