@@ -9,8 +9,20 @@ from ego2act.stages.s3_retargeting import (
     compute_relative_se3_actions,
     compute_tcp_midpoint,
 )
+from ego2act.stages.s4_kinematic_solver import (
+    KinematicRuntime,
+    SmoothnessMetrics,
+    compute_smoothness_metrics,
+    initialize_headless_mink,
+    jitter_reduction_percent,
+    smooth_positions_bspline,
+    smooth_positions_savgol,
+    smooth_quaternions_slerp,
+)
 
 __all__ = [
+    "KinematicRuntime",
+    "SmoothnessMetrics",
     "CoordinateStabilizationStage",
     "align_metric_depth_for_wrist",
     "compensate_ego_motion",
@@ -18,4 +30,10 @@ __all__ = [
     "compute_gripper_openness",
     "compute_relative_se3_actions",
     "compute_tcp_midpoint",
+    "compute_smoothness_metrics",
+    "initialize_headless_mink",
+    "jitter_reduction_percent",
+    "smooth_positions_bspline",
+    "smooth_positions_savgol",
+    "smooth_quaternions_slerp",
 ]

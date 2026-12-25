@@ -254,6 +254,30 @@ The Franka model and referenced mesh assets are from MuJoCo Menagerie and are li
 see its [source and license notes](configs/robot_embodiments/franka_emika_panda/SOURCE.md).
 The runtime dependencies include MuJoCo, Mink, qpsolvers, and the DAQP QP backend.
 
+### Stage 4 Trajectory Smoothing
+
+Use the Stage 4 helpers to smooth 3D positions and SO(3) orientations:
+
+```python
+from ego2act.stages.s4_kinematic_solver import (
+    compute_smoothness_metrics,
+    initialize_headless_mink,
+    smooth_positions_bspline,
+    smooth_positions_savgol,
+    smooth_quaternions_slerp,
+)
+
+positions_smooth = smooth_positions_bspline(positions, timestamps)
+positions_smooth = smooth_positions_savgol(positions)
+quaternions_smooth = smooth_quaternions_slerp(quaternions, timestamps)
+metrics = compute_smoothness_metrics(positions_smooth, timestamps)
+runtime = initialize_headless_mink("configs/robot_embodiments/franka_emika_panda/scene.xml")
+```
+
+For short episodes, `smooth_positions_savgol` automatically reduces the odd window or polynomial
+order to fit the available frame count. The SLERP helper uses the configured cutoff frequency
+between adjacent unit quaternions and preserves quaternion continuity.
+
 ## References & Technologies
 
 The project builds upon the following research and open-source tools:

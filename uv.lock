@@ -170,6 +170,8 @@ dependencies = [
     { name = "qpsolvers" },
     { name = "rerun-sdk" },
     { name = "safetensors" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.dev-dependencies]
@@ -191,6 +193,7 @@ requires-dist = [
     { name = "qpsolvers", specifier = ">=4.14.0" },
     { name = "rerun-sdk", specifier = ">=0.23.0" },
     { name = "safetensors", specifier = ">=0.5.0" },
+    { name = "scipy", specifier = ">=1.17.1" },
 ]
 
 [package.metadata.requires-dev]
