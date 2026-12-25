@@ -15,6 +15,7 @@ dependencies = [
     "qpsolvers>=4.14.0",
     "rerun-sdk>=0.23.0",
     "safetensors>=0.5.0",
+    "scipy>=1.17.1",
 ]
 
 [dependency-groups]
@@ -47,3 +48,7 @@ python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["mujoco", "mujoco.*", "scipy", "scipy.*"]
+ignore_missing_imports = true

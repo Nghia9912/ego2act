@@ -1,0 +1,143 @@
+"""Tests for Stage 4 trajectory smoothing and MuJoCo/Mink initialization."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from ego2act.stages.s4_kinematic_solver import (
+    compute_smoothness_metrics,
+    initialize_headless_mink,
+    jitter_reduction_percent,
+    smooth_positions_bspline,
+    smooth_positions_savgol,
+    smooth_quaternions_slerp,
+)
+
+
+def test_bspline_smooths_positions_and_preserves_endpoint_accuracy() -> None:
+    times = np.linspace(0.0, 1.0, 60)
+    clean = np.column_stack(
+        (
+            np.sin(2.0 * np.pi * times),
+            np.cos(2.0 * np.pi * times),
+            0.1 * times,
+        )
+    )
+    rng = np.random.default_rng(45)
+    noisy = clean + rng.normal(0.0, 0.003, size=clean.shape)
+
+    smoothed = smooth_positions_bspline(
+        noisy,
+        times,
+        smoothing_factor=0.002,
+    )
+
+    assert smoothed.shape == (60, 3)
+    assert smoothed.dtype == np.float64
+    assert np.max(np.abs(smoothed - clean)) < 0.005
+    np.testing.assert_allclose(smoothed[0], clean[0], atol=0.01)
+    np.testing.assert_allclose(smoothed[-1], clean[-1], atol=0.01)
+
+
+def test_savgol_fallback_handles_short_episode() -> None:
+    positions = np.linspace([0.0, 0.0, 0.0], [0.1, 0.2, 0.3], 12)
+    positions[5] += [0.01, -0.01, 0.02]
+
+    smoothed = smooth_positions_savgol(
+        positions,
+        window_length=5,
+        polyorder=2,
+    )
+
+    assert smoothed.shape == (12, 3)
+    assert smoothed.dtype == np.float64
+    assert np.isfinite(smoothed).all()
+    assert np.max(np.abs(smoothed - positions)) < 0.02
+
+
+def test_slerp_low_pass_smooths_quaternion_sequence() -> None:
+    times = np.linspace(0.0, 2.0, 30)
+    angles = 0.25 * np.sin(times)
+    quaternions = np.column_stack(
+        (
+            np.zeros(30),
+            np.zeros(30),
+            np.sin(angles / 2.0),
+            np.cos(angles / 2.0),
+        )
+    )
+
+    smoothed = smooth_quaternions_slerp(
+        quaternions,
+        times,
+        cutoff_hz=6.0,
+    )
+
+    assert smoothed.shape == (30, 4)
+    assert smoothed.dtype == np.float64
+    np.testing.assert_allclose(np.linalg.norm(smoothed, axis=1), 1.0, atol=1e-12)
+
+
+def test_smoothness_metrics_and_jitter_reduction() -> None:
+    times = np.linspace(0.0, 2.0, 200)
+    clean = np.column_stack(
+        (
+            np.sin(times),
+            np.cos(times),
+            0.05 * times,
+        )
+    )
+    rng = np.random.default_rng(49)
+    noisy = clean + rng.normal(0.0, 0.003, size=clean.shape)
+    smoothed = smooth_positions_bspline(noisy, times, smoothing_factor=0.005)
+
+    noisy_metrics = compute_smoothness_metrics(noisy, times)
+    smoothed_metrics = compute_smoothness_metrics(smoothed, times)
+    reduction = jitter_reduction_percent(noisy_metrics, smoothed_metrics)
+    deviation = float(np.max(np.linalg.norm(smoothed - clean, axis=1)))
+
+    assert noisy_metrics.acceleration_rms_m_s2 >= 0.0
+    assert smoothed_metrics.acceleration_rms_m_s2 >= 0.0
+    assert reduction > 70.0
+    assert deviation < 0.005
+
+
+def test_headless_mink_runtime_initializes_panda_home_keyframe() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+
+    runtime = initialize_headless_mink(scene_path)
+
+    assert runtime.model.njnt == 9
+    assert runtime.model.nu == 8
+    assert runtime.configuration.model is runtime.model
+    assert runtime.configuration.data is runtime.data
+    assert runtime.frame_task.frame_name == "hand"
+    assert runtime.frame_task.frame_type == "body"
+    assert np.isfinite(runtime.configuration.data.qpos).all()
+
+
+@pytest.mark.parametrize(
+    ("positions", "message"),
+    [
+        (np.zeros((1, 3)), "T>=2"),
+        (np.zeros((2, 2)), "T>=2"),
+        (np.array([[0.0, 0.0, np.nan], [1.0, 0.0, 0.0]]), "finite"),
+    ],
+)
+def test_smooth_positions_rejects_invalid_input(
+    positions: np.ndarray,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        smooth_positions_bspline(positions)
+    with pytest.raises(ValueError, match=message):
+        smooth_positions_savgol(positions)

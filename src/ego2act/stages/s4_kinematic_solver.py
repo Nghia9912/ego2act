@@ -1,0 +1,246 @@
+"""Stage 4 trajectory smoothing and MuJoCo/Mink IK runtime helpers."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import mink
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+from scipy.interpolate import make_smoothing_spline
+from scipy.signal import savgol_filter
+from scipy.spatial.transform import Rotation, Slerp
+
+from ego2act.core.rotations import make_quaternion_sequence_continuous
+
+
+@dataclass(frozen=True, slots=True)
+class SmoothnessMetrics:
+    """RMS magnitudes for first, second, and third trajectory derivatives."""
+
+    velocity_rms_m_s: float
+    acceleration_rms_m_s2: float
+    jerk_rms_m_s3: float
+
+    @property
+    def jitter_reduction_percent(self) -> float:
+        """No-op compatibility metric; use paired metrics for jitter reduction."""
+        return 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class KinematicRuntime:
+    """Initialized headless MuJoCo and Mink runtime objects."""
+
+    model: mujoco.MjModel
+    data: mujoco.MjData
+    configuration: mink.Configuration
+    frame_task: mink.FrameTask
+    posture_task: mink.PostureTask
+    configuration_limit: mink.ConfigurationLimit
+
+
+def smooth_positions_bspline(
+    positions_m: NDArray[np.floating],
+    timestamps_s: NDArray[np.floating] | None = None,
+    *,
+    smoothing_factor: float = 0.002,
+) -> NDArray[np.float64]:
+    """Smooth a 3D trajectory with a cubic smoothing spline."""
+    positions = np.asarray(positions_m)
+    if positions.ndim != 2 or positions.shape[1] != 3 or positions.shape[0] < 2:
+        raise ValueError(f"positions_m must have shape (T>=2, 3), got {positions.shape}")
+    if not np.issubdtype(positions.dtype, np.number) or not np.isfinite(positions).all():
+        raise ValueError("positions_m must contain only finite numeric values.")
+    if (
+        isinstance(smoothing_factor, bool)
+        or not np.isfinite(smoothing_factor)
+        or smoothing_factor < 0
+    ):
+        raise ValueError("smoothing_factor must be a finite non-negative number.")
+
+    num_steps = positions.shape[0]
+    if timestamps_s is None:
+        times = np.arange(num_steps, dtype=np.float64)
+    else:
+        times = np.asarray(timestamps_s)
+        if times.shape != (num_steps,) or not np.issubdtype(times.dtype, np.number):
+            raise ValueError(f"timestamps_s must have shape ({num_steps},), got {times.shape}")
+        times = times.astype(np.float64, copy=False)
+        if not np.isfinite(times).all():
+            raise ValueError("timestamps_s must contain only finite values.")
+        if np.any(np.diff(times) <= 0):
+            raise ValueError("timestamps_s must be strictly increasing.")
+
+    lam = float(smoothing_factor) * 5e-4
+    return np.asarray(
+        make_smoothing_spline(times, positions.astype(np.float64, copy=False), lam=lam)(times),
+        dtype=np.float64,
+    )
+
+
+def smooth_positions_savgol(
+    positions_m: NDArray[np.floating],
+    *,
+    window_length: int = 5,
+    polyorder: int = 2,
+) -> NDArray[np.float64]:
+    """Smooth a 3D trajectory using Savitzky-Golay filtering."""
+    positions = np.asarray(positions_m)
+    if positions.ndim != 2 or positions.shape[1] != 3 or positions.shape[0] < 2:
+        raise ValueError(f"positions_m must have shape (T>=2, 3), got {positions.shape}")
+    if not np.issubdtype(positions.dtype, np.number) or not np.isfinite(positions).all():
+        raise ValueError("positions_m must contain only finite numeric values.")
+    if isinstance(window_length, bool) or not isinstance(window_length, (int, np.integer)):
+        raise ValueError("window_length must be an integer.")
+    if isinstance(polyorder, bool) or not isinstance(polyorder, (int, np.integer)):
+        raise ValueError("polyorder must be an integer.")
+    window = int(window_length)
+    order = int(polyorder)
+    if window % 2 == 0:
+        raise ValueError("window_length must be odd.")
+    if window > positions.shape[0]:
+        window = positions.shape[0] if positions.shape[0] % 2 else positions.shape[0] - 1
+    if window < 3:
+        window = 3
+    if order >= window:
+        order = window - 1
+    return np.asarray(
+        savgol_filter(
+            positions.astype(np.float64, copy=False),
+            window_length=window,
+            polyorder=order,
+            axis=0,
+            mode="interp",
+        ),
+        dtype=np.float64,
+    )
+
+
+def smooth_quaternions_slerp(
+    quaternions_xyzw: NDArray[np.floating],
+    timestamps_s: NDArray[np.floating] | None = None,
+    *,
+    cutoff_hz: float = 6.0,
+) -> NDArray[np.float64]:
+    """Apply a low-pass SLERP filter to adjacent orientation quaternions."""
+    quaternions = np.asarray(quaternions_xyzw)
+    if quaternions.ndim != 2 or quaternions.shape[1] != 4 or quaternions.shape[0] < 2:
+        raise ValueError(
+            f"quaternions_xyzw must have shape (T>=2, 4), got {quaternions.shape}"
+        )
+    if not np.issubdtype(quaternions.dtype, np.number) or not np.isfinite(quaternions).all():
+        raise ValueError("quaternions_xyzw must contain only finite numeric values.")
+    if isinstance(cutoff_hz, bool) or not np.isfinite(cutoff_hz) or cutoff_hz <= 0:
+        raise ValueError("cutoff_hz must be a finite positive number.")
+
+    num_steps = quaternions.shape[0]
+    if timestamps_s is None:
+        times = np.arange(num_steps, dtype=np.float64)
+    else:
+        times = np.asarray(timestamps_s)
+        if times.shape != (num_steps,) or not np.issubdtype(times.dtype, np.number):
+            raise ValueError(f"timestamps_s must have shape ({num_steps},), got {times.shape}")
+        times = times.astype(np.float64, copy=False)
+        if not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+            raise ValueError("timestamps_s must contain finite strictly increasing values.")
+
+    continuous = make_quaternion_sequence_continuous(quaternions)
+    norms = np.linalg.norm(continuous, axis=1)
+    continuous = continuous / norms[:, np.newaxis]
+    filtered = continuous.copy()
+    for frame_index in range(1, num_steps):
+        dt = float(times[frame_index] - times[frame_index - 1])
+        if dt <= 0:
+            raise ValueError("timestamps_s must be strictly increasing.")
+        alpha = 1.0 - np.exp(-2.0 * np.pi * float(cutoff_hz) * dt)
+        alpha = float(np.clip(alpha, 0.0, 1.0))
+        slerp = Slerp(
+            np.array([0.0, 1.0]),
+            Rotation.from_quat(
+                np.stack([filtered[frame_index - 1], continuous[frame_index]])
+            ),
+        )
+        filtered[frame_index] = slerp([alpha])[0].as_quat()
+
+    return make_quaternion_sequence_continuous(filtered)
+
+
+def compute_smoothness_metrics(
+    positions_m: NDArray[np.floating],
+    timestamps_s: NDArray[np.floating],
+) -> SmoothnessMetrics:
+    """Compute RMS velocity, acceleration, and jerk for a 3D trajectory."""
+    positions = np.asarray(positions_m)
+    times = np.asarray(timestamps_s)
+    if positions.ndim != 2 or positions.shape[1] != 3 or positions.shape[0] < 2:
+        raise ValueError(f"positions_m must have shape (T>=2, 3), got {positions.shape}")
+    if times.shape != (positions.shape[0],) or not np.issubdtype(times.dtype, np.number):
+        raise ValueError(f"timestamps_s must have shape ({positions.shape[0]},), got {times.shape}")
+    if not np.issubdtype(positions.dtype, np.number) or not np.isfinite(positions).all():
+        raise ValueError("positions_m must contain only finite numeric values.")
+    times = times.astype(np.float64, copy=False)
+    if not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+        raise ValueError("timestamps_s must contain finite strictly increasing values.")
+
+    coordinates = positions.astype(np.float64, copy=False)
+    velocity = np.gradient(coordinates, times, axis=0, edge_order=1)
+    acceleration = np.gradient(velocity, times, axis=0, edge_order=1)
+    jerk = np.gradient(acceleration, times, axis=0, edge_order=1)
+
+    def rms(vector: NDArray[np.float64]) -> float:
+        magnitudes = np.linalg.norm(vector, axis=1)
+        return float(np.sqrt(np.mean(magnitudes * magnitudes)))
+
+    return SmoothnessMetrics(
+        velocity_rms_m_s=rms(velocity),
+        acceleration_rms_m_s2=rms(acceleration),
+        jerk_rms_m_s3=rms(jerk),
+    )
+
+
+def jitter_reduction_percent(
+    noisy_metrics: SmoothnessMetrics,
+    smoothed_metrics: SmoothnessMetrics,
+) -> float:
+    """Calculate acceleration-derivative jitter reduction between two trajectories."""
+    if noisy_metrics.acceleration_rms_m_s2 <= 0:
+        raise ValueError("noisy acceleration RMS must be positive.")
+    return float(
+        100.0
+        * (1.0 - smoothed_metrics.acceleration_rms_m_s2 / noisy_metrics.acceleration_rms_m_s2)
+    )
+
+
+def initialize_headless_mink(
+    mjcf_path: str | Path,
+) -> KinematicRuntime:
+    """Load a Panda MJCF and initialize a headless Mink configuration."""
+    path = Path(mjcf_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"MuJoCo MJCF model not found: {path}")
+    model = mujoco.MjModel.from_xml_path(str(path))
+    key_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "home")
+    if key_id < 0:
+        raise ValueError("MuJoCo model must define a 'home' keyframe.")
+
+    configuration = mink.Configuration(model)
+    configuration.update_from_keyframe("home")
+    frame_task = mink.FrameTask(
+        "hand",
+        frame_type="body",
+        position_cost=1.0,
+        orientation_cost=0.5,
+    )
+    posture_task = mink.PostureTask(model, cost=0.1)
+    configuration_limit = mink.ConfigurationLimit(model, gain=0.95)
+    return KinematicRuntime(
+        model=model,
+        data=configuration.data,
+        configuration=configuration,
+        frame_task=frame_task,
+        posture_task=posture_task,
+        configuration_limit=configuration_limit,
+    )
