@@ -8,13 +8,39 @@ import numpy as np
 import pytest
 
 from ego2act.stages.s4_kinematic_solver import (
+    CollisionValidation,
+    IKTrajectory,
+    align_human_workspace_to_robot,
     compute_smoothness_metrics,
+    evaluate_ik_feasibility,
     initialize_headless_mink,
     jitter_reduction_percent,
     smooth_positions_bspline,
     smooth_positions_savgol,
     smooth_quaternions_slerp,
+    solve_trajectory_ik,
+    validate_trajectory_collisions,
 )
+
+
+def test_align_human_workspace_to_robot_composes_base_transform() -> None:
+    human_poses = np.repeat(np.eye(4)[np.newaxis, :, :], 2, axis=0)
+    human_poses[:, :3, 3] = [[0.1, 0.2, 0.3], [0.2, 0.1, 0.4]]
+    robot_from_human = np.eye(4)
+    robot_from_human[:3, 3] = [0.4, -0.2, 0.1]
+
+    aligned = align_human_workspace_to_robot(human_poses, robot_from_human)
+
+    np.testing.assert_allclose(
+        aligned[:, :3, 3],
+        [[0.5, 0.0, 0.4], [0.6, -0.1, 0.5]],
+    )
+    np.testing.assert_allclose(aligned[:, 3, :], np.tile([0.0, 0.0, 0.0, 1.0], (2, 1)))
+
+
+def test_align_human_workspace_rejects_malformed_trajectory() -> None:
+    with pytest.raises(ValueError, match="T>=1"):
+        align_human_workspace_to_robot(np.empty((0, 4, 4)), np.eye(4))
 
 
 def test_bspline_smooths_positions_and_preserves_endpoint_accuracy() -> None:
@@ -122,7 +148,133 @@ def test_headless_mink_runtime_initializes_panda_home_keyframe() -> None:
     assert runtime.configuration.data is runtime.data
     assert runtime.frame_task.frame_name == "hand"
     assert runtime.frame_task.frame_type == "body"
+    assert len(runtime.collision_limit.geom_id_pairs) > 0
     assert np.isfinite(runtime.configuration.data.qpos).all()
+
+
+def test_iterative_ik_warm_starts_each_frame_and_tracks_pose() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+    home_pose = runtime.configuration.get_transform_frame_to_world("hand", "body").as_matrix()
+    targets = np.repeat(home_pose[np.newaxis, :, :], 3, axis=0)
+    targets[1:, 0, 3] += [0.01, 0.02]
+
+    result = solve_trajectory_ik(runtime, targets, np.array([0.0, 0.1, 0.2]))
+
+    assert result.joint_positions_rad.shape == (3, 7)
+    assert result.position_errors_m.shape == (3,)
+    assert result.converged.all()
+    assert np.max(result.position_errors_m) <= 0.01
+    assert not np.array_equal(result.joint_positions_rad[0], result.joint_positions_rad[-1])
+
+
+def test_iterative_ik_rejects_non_increasing_timestamps() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        solve_trajectory_ik(
+            runtime,
+            np.repeat(np.eye(4)[np.newaxis, :, :], 2, axis=0),
+            np.array([0.0, 0.0]),
+        )
+
+
+def test_collision_validator_classifies_home_self_and_floor_contacts() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+    home = runtime.data.qpos[:7].copy()
+    self_collision_pose = np.array(
+        [1.53556, 0.47496, 0.31047, -1.39306, -1.13603, 0.09868, -0.36670]
+    )
+    floor_penetration_pose = np.array(
+        [-1.05961, 1.59674, -1.21155, -1.52560, -1.41408, 3.51138, -1.94346]
+    )
+
+    report = validate_trajectory_collisions(
+        runtime,
+        np.stack([home, self_collision_pose, floor_penetration_pose]),
+    )
+
+    assert report.contact_count.shape == (3,)
+    assert not report.self_collision[0]
+    assert not report.table_penetration[0]
+    assert report.self_collision[1]
+    assert not report.table_penetration[1]
+    assert not report.self_collision[2]
+    assert report.table_penetration[2]
+    assert not report.is_valid
+
+
+def test_ik_feasibility_scores_episode_at_configured_thresholds() -> None:
+    ik = IKTrajectory(
+        joint_positions_rad=np.zeros((10, 7)),
+        position_errors_m=np.full(10, 0.001),
+        orientation_errors_rad=np.zeros(10),
+        converged=np.array([True] * 9 + [False]),
+    )
+    collisions = CollisionValidation(
+        self_collision=np.zeros(10, dtype=np.bool_),
+        table_penetration=np.zeros(10, dtype=np.bool_),
+        contact_count=np.zeros(10, dtype=np.int64),
+    )
+
+    report = evaluate_ik_feasibility(ik, collisions)
+
+    assert report.convergence_ratio == 0.9
+    assert report.is_valid
+    assert report.feasibility_score > 0.8
+    assert report.rejection_reasons == ()
+
+
+@pytest.mark.parametrize(
+    ("converged_count", "position_error_m", "expected_reason"),
+    [
+        (8, 0.001, "ik_convergence_below_threshold"),
+        (10, 0.016, "position_error_above_threshold"),
+    ],
+)
+def test_ik_feasibility_rejects_low_convergence_or_high_error(
+    converged_count: int,
+    position_error_m: float,
+    expected_reason: str,
+) -> None:
+    frame_count = 10
+    ik = IKTrajectory(
+        joint_positions_rad=np.zeros((frame_count, 7)),
+        position_errors_m=np.full(frame_count, position_error_m),
+        orientation_errors_rad=np.zeros(frame_count),
+        converged=np.array([True] * converged_count + [False] * (frame_count - converged_count)),
+    )
+    collisions = CollisionValidation(
+        self_collision=np.zeros(frame_count, dtype=np.bool_),
+        table_penetration=np.zeros(frame_count, dtype=np.bool_),
+        contact_count=np.zeros(frame_count, dtype=np.int64),
+    )
+
+    report = evaluate_ik_feasibility(ik, collisions)
+
+    assert not report.is_valid
+    assert report.feasibility_score == 0.0
+    assert expected_reason in report.rejection_reasons
 
 
 @pytest.mark.parametrize(
