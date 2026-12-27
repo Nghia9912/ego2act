@@ -267,6 +267,7 @@ from ego2act.stages.s4_kinematic_solver import (
     smooth_quaternions_slerp,
     solve_trajectory_ik,
     validate_trajectory_collisions,
+    evaluate_ik_feasibility,
 )
 
 positions_smooth = smooth_positions_bspline(positions, timestamps)
@@ -276,7 +277,12 @@ metrics = compute_smoothness_metrics(positions_smooth, timestamps)
 runtime = initialize_headless_mink("configs/robot_embodiments/franka_emika_panda/scene.xml")
 ik_result = solve_trajectory_ik(runtime, poses_robot_ee, timestamps)
 collision_report = validate_trajectory_collisions(runtime, ik_result.joint_positions_rad)
+feasibility = evaluate_ik_feasibility(ik_result, collision_report)
 ```
+
+Episode feasibility defaults to at least 90% converged frames, no position error above 1.5 cm,
+and no table penetration or self-collision. The returned report includes a score and rejection
+reasons for downstream filtering.
 
 For short episodes, `smooth_positions_savgol` automatically reduces the odd window or polynomial
 order to fit the available frame count. The SLERP helper uses the configured cutoff frequency

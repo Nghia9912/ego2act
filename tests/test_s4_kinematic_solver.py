@@ -8,8 +8,11 @@ import numpy as np
 import pytest
 
 from ego2act.stages.s4_kinematic_solver import (
+    CollisionValidation,
+    IKTrajectory,
     align_human_workspace_to_robot,
     compute_smoothness_metrics,
+    evaluate_ik_feasibility,
     initialize_headless_mink,
     jitter_reduction_percent,
     smooth_positions_bspline,
@@ -219,6 +222,59 @@ def test_collision_validator_classifies_home_self_and_floor_contacts() -> None:
     assert not report.self_collision[2]
     assert report.table_penetration[2]
     assert not report.is_valid
+
+
+def test_ik_feasibility_scores_episode_at_configured_thresholds() -> None:
+    ik = IKTrajectory(
+        joint_positions_rad=np.zeros((10, 7)),
+        position_errors_m=np.full(10, 0.001),
+        orientation_errors_rad=np.zeros(10),
+        converged=np.array([True] * 9 + [False]),
+    )
+    collisions = CollisionValidation(
+        self_collision=np.zeros(10, dtype=np.bool_),
+        table_penetration=np.zeros(10, dtype=np.bool_),
+        contact_count=np.zeros(10, dtype=np.int64),
+    )
+
+    report = evaluate_ik_feasibility(ik, collisions)
+
+    assert report.convergence_ratio == 0.9
+    assert report.is_valid
+    assert report.feasibility_score > 0.8
+    assert report.rejection_reasons == ()
+
+
+@pytest.mark.parametrize(
+    ("converged_count", "position_error_m", "expected_reason"),
+    [
+        (8, 0.001, "ik_convergence_below_threshold"),
+        (10, 0.016, "position_error_above_threshold"),
+    ],
+)
+def test_ik_feasibility_rejects_low_convergence_or_high_error(
+    converged_count: int,
+    position_error_m: float,
+    expected_reason: str,
+) -> None:
+    frame_count = 10
+    ik = IKTrajectory(
+        joint_positions_rad=np.zeros((frame_count, 7)),
+        position_errors_m=np.full(frame_count, position_error_m),
+        orientation_errors_rad=np.zeros(frame_count),
+        converged=np.array([True] * converged_count + [False] * (frame_count - converged_count)),
+    )
+    collisions = CollisionValidation(
+        self_collision=np.zeros(frame_count, dtype=np.bool_),
+        table_penetration=np.zeros(frame_count, dtype=np.bool_),
+        contact_count=np.zeros(frame_count, dtype=np.int64),
+    )
+
+    report = evaluate_ik_feasibility(ik, collisions)
+
+    assert not report.is_valid
+    assert report.feasibility_score == 0.0
+    assert expected_reason in report.rejection_reasons
 
 
 @pytest.mark.parametrize(

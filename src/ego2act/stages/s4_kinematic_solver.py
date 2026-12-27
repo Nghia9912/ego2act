@@ -13,6 +13,7 @@ from scipy.interpolate import make_smoothing_spline
 from scipy.signal import savgol_filter
 from scipy.spatial.transform import Rotation, Slerp
 
+from ego2act.core.config import Stage4KinematicsConfig
 from ego2act.core.rotations import make_quaternion_sequence_continuous
 from ego2act.core.se3 import compose_transforms
 
@@ -68,6 +69,18 @@ class CollisionValidation:
         return not bool(np.any(self.self_collision) or np.any(self.table_penetration))
 
 
+@dataclass(frozen=True, slots=True)
+class IKFeasibilityReport:
+    """Trajectory-level feasibility score and episode filtering decision."""
+
+    convergence_ratio: float
+    mean_position_error_m: float
+    max_position_error_m: float
+    feasibility_score: float
+    is_valid: bool
+    rejection_reasons: tuple[str, ...]
+
+
 def align_human_workspace_to_robot(
     transforms_human_ee: NDArray[np.floating],
     transform_robot_human: NDArray[np.floating],
@@ -80,6 +93,70 @@ def align_human_workspace_to_robot(
         )
     return np.stack(
         [compose_transforms(transform_robot_human, transform) for transform in transforms]
+    )
+
+
+def evaluate_ik_feasibility(
+    ik_trajectory: IKTrajectory,
+    collisions: CollisionValidation,
+    config: Stage4KinematicsConfig | None = None,
+) -> IKFeasibilityReport:
+    """Score and reject IK episodes that miss convergence or safety thresholds."""
+    settings = config or Stage4KinematicsConfig()
+    converged = np.asarray(ik_trajectory.converged)
+    position_errors = np.asarray(ik_trajectory.position_errors_m)
+    self_collisions = np.asarray(collisions.self_collision)
+    table_penetrations = np.asarray(collisions.table_penetration)
+    contact_counts = np.asarray(collisions.contact_count)
+    frame_count = len(converged)
+    if frame_count == 0 or converged.shape != (frame_count,):
+        raise ValueError("IK trajectory must contain at least one convergence result.")
+    if position_errors.shape != (frame_count,):
+        raise ValueError("Position errors must have one value per IK frame.")
+    if (
+        self_collisions.shape != (frame_count,)
+        or table_penetrations.shape != (frame_count,)
+        or contact_counts.shape != (frame_count,)
+    ):
+        raise ValueError("Collision report must contain one result per IK frame.")
+    if (
+        not np.issubdtype(converged.dtype, np.bool_)
+        or not np.issubdtype(self_collisions.dtype, np.bool_)
+        or not np.issubdtype(table_penetrations.dtype, np.bool_)
+    ):
+        raise ValueError("Convergence and collision masks must be boolean arrays.")
+    if (
+        not np.issubdtype(position_errors.dtype, np.number)
+        or not np.isfinite(position_errors).all()
+        or np.any(position_errors < 0)
+    ):
+        raise ValueError("Position errors must contain finite non-negative values.")
+
+    convergence_ratio = float(np.mean(converged))
+    mean_position_error = float(np.mean(position_errors))
+    max_position_error = float(np.max(position_errors))
+    reasons: list[str] = []
+    if convergence_ratio < settings.min_ik_convergence_ratio:
+        reasons.append("ik_convergence_below_threshold")
+    if max_position_error > settings.max_position_error_m:
+        reasons.append("position_error_above_threshold")
+    if np.any(table_penetrations):
+        reasons.append("table_penetration")
+    if settings.reject_self_collision and np.any(self_collisions):
+        reasons.append("self_collision")
+
+    score = convergence_ratio * max(
+        0.0, 1.0 - mean_position_error / settings.max_position_error_m
+    )
+    if reasons:
+        score = 0.0
+    return IKFeasibilityReport(
+        convergence_ratio=convergence_ratio,
+        mean_position_error_m=mean_position_error,
+        max_position_error_m=max_position_error,
+        feasibility_score=float(score),
+        is_valid=not reasons,
+        rejection_reasons=tuple(reasons),
     )
 
 

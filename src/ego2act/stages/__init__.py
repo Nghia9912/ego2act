@@ -11,11 +11,13 @@ from ego2act.stages.s3_retargeting import (
 )
 from ego2act.stages.s4_kinematic_solver import (
     CollisionValidation,
+    IKFeasibilityReport,
     IKTrajectory,
     KinematicRuntime,
     SmoothnessMetrics,
     align_human_workspace_to_robot,
     compute_smoothness_metrics,
+    evaluate_ik_feasibility,
     initialize_headless_mink,
     jitter_reduction_percent,
     smooth_positions_bspline,
@@ -27,6 +29,7 @@ from ego2act.stages.s4_kinematic_solver import (
 
 __all__ = [
     "CollisionValidation",
+    "IKFeasibilityReport",
     "KinematicRuntime",
     "IKTrajectory",
     "SmoothnessMetrics",
@@ -39,6 +42,7 @@ __all__ = [
     "compute_relative_se3_actions",
     "compute_tcp_midpoint",
     "compute_smoothness_metrics",
+    "evaluate_ik_feasibility",
     "initialize_headless_mink",
     "jitter_reduction_percent",
     "smooth_positions_bspline",
