@@ -278,6 +278,15 @@ For short episodes, `smooth_positions_savgol` automatically reduces the odd wind
 order to fit the available frame count. The SLERP helper uses the configured cutoff frequency
 between adjacent unit quaternions and preserves quaternion continuity.
 
+Map end-effector poses into the robot-base frame by supplying the calibrated rigid transform
+from the human workspace to the robot base:
+
+```python
+from ego2act.stages.s4_kinematic_solver import align_human_workspace_to_robot
+
+poses_robot_ee = align_human_workspace_to_robot(poses_human_ee, transform_robot_human)
+```
+
 ## References & Technologies
 
 The project builds upon the following research and open-source tools:

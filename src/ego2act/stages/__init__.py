@@ -12,6 +12,7 @@ from ego2act.stages.s3_retargeting import (
 from ego2act.stages.s4_kinematic_solver import (
     KinematicRuntime,
     SmoothnessMetrics,
+    align_human_workspace_to_robot,
     compute_smoothness_metrics,
     initialize_headless_mink,
     jitter_reduction_percent,
@@ -24,6 +25,7 @@ __all__ = [
     "KinematicRuntime",
     "SmoothnessMetrics",
     "CoordinateStabilizationStage",
+    "align_human_workspace_to_robot",
     "align_metric_depth_for_wrist",
     "compensate_ego_motion",
     "compute_ee_pose",

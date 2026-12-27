@@ -14,6 +14,7 @@ from scipy.signal import savgol_filter
 from scipy.spatial.transform import Rotation, Slerp
 
 from ego2act.core.rotations import make_quaternion_sequence_continuous
+from ego2act.core.se3 import compose_transforms
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +43,21 @@ class KinematicRuntime:
     configuration_limit: mink.ConfigurationLimit
     velocity_limit: mink.VelocityLimit
     collision_limit: mink.CollisionAvoidanceLimit
+
+
+def align_human_workspace_to_robot(
+    transforms_human_ee: NDArray[np.floating],
+    transform_robot_human: NDArray[np.floating],
+) -> NDArray[np.float64]:
+    """Express human-frame end-effector poses in the robot-base frame."""
+    transforms = np.asarray(transforms_human_ee)
+    if transforms.ndim != 3 or transforms.shape[0] == 0 or transforms.shape[1:] != (4, 4):
+        raise ValueError(
+            f"transforms_human_ee must have shape (T>=1, 4, 4), got {transforms.shape}"
+        )
+    return np.stack(
+        [compose_transforms(transform_robot_human, transform) for transform in transforms]
+    )
 
 
 def smooth_positions_bspline(

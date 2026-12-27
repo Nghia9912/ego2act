@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from ego2act.stages.s4_kinematic_solver import (
+    align_human_workspace_to_robot,
     compute_smoothness_metrics,
     initialize_headless_mink,
     jitter_reduction_percent,
@@ -15,6 +16,26 @@ from ego2act.stages.s4_kinematic_solver import (
     smooth_positions_savgol,
     smooth_quaternions_slerp,
 )
+
+
+def test_align_human_workspace_to_robot_composes_base_transform() -> None:
+    human_poses = np.repeat(np.eye(4)[np.newaxis, :, :], 2, axis=0)
+    human_poses[:, :3, 3] = [[0.1, 0.2, 0.3], [0.2, 0.1, 0.4]]
+    robot_from_human = np.eye(4)
+    robot_from_human[:3, 3] = [0.4, -0.2, 0.1]
+
+    aligned = align_human_workspace_to_robot(human_poses, robot_from_human)
+
+    np.testing.assert_allclose(
+        aligned[:, :3, 3],
+        [[0.5, 0.0, 0.4], [0.6, -0.1, 0.5]],
+    )
+    np.testing.assert_allclose(aligned[:, 3, :], np.tile([0.0, 0.0, 0.0, 1.0], (2, 1)))
+
+
+def test_align_human_workspace_rejects_malformed_trajectory() -> None:
+    with pytest.raises(ValueError, match="T>=1"):
+        align_human_workspace_to_robot(np.empty((0, 4, 4)), np.eye(4))
 
 
 def test_bspline_smooths_positions_and_preserves_endpoint_accuracy() -> None:
