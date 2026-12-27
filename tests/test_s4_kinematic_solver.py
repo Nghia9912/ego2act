@@ -15,6 +15,7 @@ from ego2act.stages.s4_kinematic_solver import (
     smooth_positions_bspline,
     smooth_positions_savgol,
     smooth_quaternions_slerp,
+    solve_trajectory_ik,
 )
 
 
@@ -145,6 +146,46 @@ def test_headless_mink_runtime_initializes_panda_home_keyframe() -> None:
     assert runtime.frame_task.frame_type == "body"
     assert len(runtime.collision_limit.geom_id_pairs) > 0
     assert np.isfinite(runtime.configuration.data.qpos).all()
+
+
+def test_iterative_ik_warm_starts_each_frame_and_tracks_pose() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+    home_pose = runtime.configuration.get_transform_frame_to_world("hand", "body").as_matrix()
+    targets = np.repeat(home_pose[np.newaxis, :, :], 3, axis=0)
+    targets[1:, 0, 3] += [0.01, 0.02]
+
+    result = solve_trajectory_ik(runtime, targets, np.array([0.0, 0.1, 0.2]))
+
+    assert result.joint_positions_rad.shape == (3, 7)
+    assert result.position_errors_m.shape == (3,)
+    assert result.converged.all()
+    assert np.max(result.position_errors_m) <= 0.01
+    assert not np.array_equal(result.joint_positions_rad[0], result.joint_positions_rad[-1])
+
+
+def test_iterative_ik_rejects_non_increasing_timestamps() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        solve_trajectory_ik(
+            runtime,
+            np.repeat(np.eye(4)[np.newaxis, :, :], 2, axis=0),
+            np.array([0.0, 0.0]),
+        )
 
 
 @pytest.mark.parametrize(

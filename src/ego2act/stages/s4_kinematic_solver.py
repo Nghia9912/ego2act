@@ -45,6 +45,16 @@ class KinematicRuntime:
     collision_limit: mink.CollisionAvoidanceLimit
 
 
+@dataclass(frozen=True, slots=True)
+class IKTrajectory:
+    """Per-frame Panda arm solutions and end-effector tracking errors."""
+
+    joint_positions_rad: NDArray[np.float64]
+    position_errors_m: NDArray[np.float64]
+    orientation_errors_rad: NDArray[np.float64]
+    converged: NDArray[np.bool_]
+
+
 def align_human_workspace_to_robot(
     transforms_human_ee: NDArray[np.floating],
     transform_robot_human: NDArray[np.floating],
@@ -57,6 +67,99 @@ def align_human_workspace_to_robot(
         )
     return np.stack(
         [compose_transforms(transform_robot_human, transform) for transform in transforms]
+    )
+
+
+def solve_trajectory_ik(
+    runtime: KinematicRuntime,
+    transforms_robot_ee: NDArray[np.floating],
+    timestamps_s: NDArray[np.floating],
+    *,
+    max_iterations: int = 30,
+    position_tolerance_m: float = 0.01,
+    orientation_tolerance_rad: float = 0.1,
+    solver: str = "daqp",
+) -> IKTrajectory:
+    """Solve a trajectory with warm-started differential IK at each frame."""
+    transforms = np.asarray(transforms_robot_ee)
+    if transforms.ndim != 3 or transforms.shape[0] == 0 or transforms.shape[1:] != (4, 4):
+        raise ValueError(
+            f"transforms_robot_ee must have shape (T>=1, 4, 4), got {transforms.shape}"
+        )
+    times = np.asarray(timestamps_s)
+    if times.shape != (transforms.shape[0],) or not np.issubdtype(times.dtype, np.number):
+        raise ValueError(
+            f"timestamps_s must have shape ({transforms.shape[0]},), got {times.shape}"
+        )
+    times = times.astype(np.float64, copy=False)
+    if not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+        raise ValueError("timestamps_s must contain finite strictly increasing values.")
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, (int, np.integer)):
+        raise ValueError("max_iterations must be a positive integer.")
+    if max_iterations < 1:
+        raise ValueError("max_iterations must be a positive integer.")
+    if (
+        not np.isfinite(position_tolerance_m)
+        or position_tolerance_m <= 0
+        or not np.isfinite(orientation_tolerance_rad)
+        or orientation_tolerance_rad <= 0
+    ):
+        raise ValueError("IK tolerances must be finite positive values.")
+
+    validated_transforms = np.stack([compose_transforms(transform) for transform in transforms])
+    intervals = np.diff(times)
+    default_dt = float(np.median(intervals)) if intervals.size else 1.0 / 30.0
+    joint_positions = np.empty((len(times), 7), dtype=np.float64)
+    position_errors = np.empty(len(times), dtype=np.float64)
+    orientation_errors = np.empty(len(times), dtype=np.float64)
+    converged = np.zeros(len(times), dtype=np.bool_)
+    runtime.posture_task.set_target_from_configuration(runtime.configuration)
+    limits = [
+        runtime.configuration_limit,
+        runtime.velocity_limit,
+        runtime.collision_limit,
+    ]
+
+    for frame_index, target in enumerate(validated_transforms):
+        runtime.frame_task.set_target(mink.SE3.from_matrix(target))
+        dt = float(times[frame_index] - times[frame_index - 1]) if frame_index else default_dt
+        for _ in range(int(max_iterations)):
+            actual = runtime.configuration.get_transform_frame_to_world("hand", "body").as_matrix()
+            position_error = float(np.linalg.norm(target[:3, 3] - actual[:3, 3]))
+            relative_rotation = actual[:3, :3].T @ target[:3, :3]
+            orientation_error = float(Rotation.from_matrix(relative_rotation).magnitude())
+            if (
+                position_error <= position_tolerance_m
+                and orientation_error <= orientation_tolerance_rad
+            ):
+                converged[frame_index] = True
+                break
+            try:
+                velocity = mink.solve_ik(
+                    runtime.configuration,
+                    [runtime.frame_task, runtime.posture_task],
+                    dt,
+                    solver=solver,
+                    limits=limits,
+                )
+            except mink.NoSolutionFound:
+                break
+            runtime.configuration.integrate_inplace(velocity, dt)
+        actual = runtime.configuration.get_transform_frame_to_world("hand", "body").as_matrix()
+        position_errors[frame_index] = float(np.linalg.norm(target[:3, 3] - actual[:3, 3]))
+        relative_rotation = actual[:3, :3].T @ target[:3, :3]
+        orientation_errors[frame_index] = float(Rotation.from_matrix(relative_rotation).magnitude())
+        converged[frame_index] = (
+            position_errors[frame_index] <= position_tolerance_m
+            and orientation_errors[frame_index] <= orientation_tolerance_rad
+        )
+        joint_positions[frame_index] = runtime.data.qpos[:7]
+
+    return IKTrajectory(
+        joint_positions_rad=joint_positions,
+        position_errors_m=position_errors,
+        orientation_errors_rad=orientation_errors,
+        converged=converged,
     )
 
 
