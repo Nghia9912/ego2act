@@ -16,6 +16,7 @@ from ego2act.stages.s4_kinematic_solver import (
     smooth_positions_savgol,
     smooth_quaternions_slerp,
     solve_trajectory_ik,
+    validate_trajectory_collisions,
 )
 
 
@@ -186,6 +187,38 @@ def test_iterative_ik_rejects_non_increasing_timestamps() -> None:
             np.repeat(np.eye(4)[np.newaxis, :, :], 2, axis=0),
             np.array([0.0, 0.0]),
         )
+
+
+def test_collision_validator_classifies_home_self_and_floor_contacts() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+    home = runtime.data.qpos[:7].copy()
+    self_collision_pose = np.array(
+        [1.53556, 0.47496, 0.31047, -1.39306, -1.13603, 0.09868, -0.36670]
+    )
+    floor_penetration_pose = np.array(
+        [-1.05961, 1.59674, -1.21155, -1.52560, -1.41408, 3.51138, -1.94346]
+    )
+
+    report = validate_trajectory_collisions(
+        runtime,
+        np.stack([home, self_collision_pose, floor_penetration_pose]),
+    )
+
+    assert report.contact_count.shape == (3,)
+    assert not report.self_collision[0]
+    assert not report.table_penetration[0]
+    assert report.self_collision[1]
+    assert not report.table_penetration[1]
+    assert not report.self_collision[2]
+    assert report.table_penetration[2]
+    assert not report.is_valid
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from ego2act.stages.s3_retargeting import (
     compute_tcp_midpoint,
 )
 from ego2act.stages.s4_kinematic_solver import (
+    CollisionValidation,
     IKTrajectory,
     KinematicRuntime,
     SmoothnessMetrics,
@@ -21,9 +22,11 @@ from ego2act.stages.s4_kinematic_solver import (
     smooth_positions_savgol,
     smooth_quaternions_slerp,
     solve_trajectory_ik,
+    validate_trajectory_collisions,
 )
 
 __all__ = [
+    "CollisionValidation",
     "KinematicRuntime",
     "IKTrajectory",
     "SmoothnessMetrics",
@@ -42,4 +45,5 @@ __all__ = [
     "smooth_positions_savgol",
     "smooth_quaternions_slerp",
     "solve_trajectory_ik",
+    "validate_trajectory_collisions",
 ]

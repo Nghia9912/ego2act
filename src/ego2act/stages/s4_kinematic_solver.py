@@ -55,6 +55,19 @@ class IKTrajectory:
     converged: NDArray[np.bool_]
 
 
+@dataclass(frozen=True, slots=True)
+class CollisionValidation:
+    """MuJoCo contact classification for each IK frame."""
+
+    self_collision: NDArray[np.bool_]
+    table_penetration: NDArray[np.bool_]
+    contact_count: NDArray[np.int64]
+
+    @property
+    def is_valid(self) -> bool:
+        return not bool(np.any(self.self_collision) or np.any(self.table_penetration))
+
+
 def align_human_workspace_to_robot(
     transforms_human_ee: NDArray[np.floating],
     transform_robot_human: NDArray[np.floating],
@@ -67,6 +80,61 @@ def align_human_workspace_to_robot(
         )
     return np.stack(
         [compose_transforms(transform_robot_human, transform) for transform in transforms]
+    )
+
+
+def validate_trajectory_collisions(
+    runtime: KinematicRuntime,
+    joint_positions_rad: NDArray[np.floating],
+    *,
+    floor_geom_name: str = "floor",
+    penetration_tolerance_m: float = 1e-4,
+) -> CollisionValidation:
+    """Check Panda self-collision and floor penetration for each arm configuration."""
+    joints = np.asarray(joint_positions_rad)
+    if joints.ndim != 2 or joints.shape[0] == 0 or joints.shape[1] != 7:
+        raise ValueError(f"joint_positions_rad must have shape (T>=1, 7), got {joints.shape}")
+    if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+        raise ValueError("joint_positions_rad must contain only finite numeric values.")
+    if (
+        isinstance(penetration_tolerance_m, bool)
+        or not np.isfinite(penetration_tolerance_m)
+        or penetration_tolerance_m < 0
+    ):
+        raise ValueError("penetration_tolerance_m must be a finite non-negative number.")
+    floor_geom_id = mujoco.mj_name2id(
+        runtime.model,
+        mujoco.mjtObj.mjOBJ_GEOM,
+        floor_geom_name,
+    )
+    if floor_geom_id < 0:
+        raise ValueError(f"MuJoCo model does not define floor geometry {floor_geom_name!r}.")
+
+    self_collision = np.zeros(len(joints), dtype=np.bool_)
+    table_penetration = np.zeros(len(joints), dtype=np.bool_)
+    contact_count = np.zeros(len(joints), dtype=np.int64)
+    for frame_index, arm_joints in enumerate(joints):
+        runtime.data.qpos[:7] = arm_joints
+        mujoco.mj_forward(runtime.model, runtime.data)
+        contact_count[frame_index] = runtime.data.ncon
+        for contact_index in range(runtime.data.ncon):
+            contact = runtime.data.contact[contact_index]
+            if contact.dist >= -penetration_tolerance_m:
+                continue
+            geom1 = int(contact.geom1)
+            geom2 = int(contact.geom2)
+            if floor_geom_id in (geom1, geom2):
+                table_penetration[frame_index] = True
+            elif (
+                runtime.model.geom_group[geom1] == 3
+                and runtime.model.geom_group[geom2] == 3
+            ):
+                self_collision[frame_index] = True
+
+    return CollisionValidation(
+        self_collision=self_collision,
+        table_penetration=table_penetration,
+        contact_count=contact_count,
     )
 
 

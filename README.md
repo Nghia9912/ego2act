@@ -266,6 +266,7 @@ from ego2act.stages.s4_kinematic_solver import (
     smooth_positions_savgol,
     smooth_quaternions_slerp,
     solve_trajectory_ik,
+    validate_trajectory_collisions,
 )
 
 positions_smooth = smooth_positions_bspline(positions, timestamps)
@@ -274,6 +275,7 @@ quaternions_smooth = smooth_quaternions_slerp(quaternions, timestamps)
 metrics = compute_smoothness_metrics(positions_smooth, timestamps)
 runtime = initialize_headless_mink("configs/robot_embodiments/franka_emika_panda/scene.xml")
 ik_result = solve_trajectory_ik(runtime, poses_robot_ee, timestamps)
+collision_report = validate_trajectory_collisions(runtime, ik_result.joint_positions_rad)
 ```
 
 For short episodes, `smooth_positions_savgol` automatically reduces the odd window or polynomial
