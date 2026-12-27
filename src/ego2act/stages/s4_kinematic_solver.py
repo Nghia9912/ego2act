@@ -40,6 +40,8 @@ class KinematicRuntime:
     frame_task: mink.FrameTask
     posture_task: mink.PostureTask
     configuration_limit: mink.ConfigurationLimit
+    velocity_limit: mink.VelocityLimit
+    collision_limit: mink.CollisionAvoidanceLimit
 
 
 def smooth_positions_bspline(
@@ -236,6 +238,23 @@ def initialize_headless_mink(
     )
     posture_task = mink.PostureTask(model, cost=0.1)
     configuration_limit = mink.ConfigurationLimit(model, gain=0.95)
+    velocity_limit = mink.VelocityLimit(
+        model,
+        velocities={
+            **{f"joint{joint}": 2.175 for joint in range(1, 8)},
+            "finger_joint1": 0.2,
+            "finger_joint2": 0.2,
+        },
+    )
+    collision_geom_ids = [
+        geom_id for geom_id in range(model.ngeom) if model.geom_group[geom_id] == 3
+    ]
+    if not collision_geom_ids:
+        raise ValueError("MuJoCo model must define collision geometries in group 3.")
+    collision_limit = mink.CollisionAvoidanceLimit(
+        model,
+        geom_pairs=[(collision_geom_ids, collision_geom_ids)],
+    )
     return KinematicRuntime(
         model=model,
         data=configuration.data,
@@ -243,4 +262,6 @@ def initialize_headless_mink(
         frame_task=frame_task,
         posture_task=posture_task,
         configuration_limit=configuration_limit,
+        velocity_limit=velocity_limit,
+        collision_limit=collision_limit,
     )

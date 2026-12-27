@@ -122,6 +122,7 @@ def test_headless_mink_runtime_initializes_panda_home_keyframe() -> None:
     assert runtime.configuration.data is runtime.data
     assert runtime.frame_task.frame_name == "hand"
     assert runtime.frame_task.frame_type == "body"
+    assert len(runtime.collision_limit.geom_id_pairs) > 0
     assert np.isfinite(runtime.configuration.data.qpos).all()
 
 
