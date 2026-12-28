@@ -11,6 +11,7 @@ from ego2act.stages.s4_kinematic_solver import (
     CollisionValidation,
     IKTrajectory,
     align_human_workspace_to_robot,
+    compute_adaptive_ik_damping,
     compute_smoothness_metrics,
     evaluate_ik_feasibility,
     initialize_headless_mink,
@@ -21,6 +22,24 @@ from ego2act.stages.s4_kinematic_solver import (
     solve_trajectory_ik,
     validate_trajectory_collisions,
 )
+
+
+def test_adaptive_ik_damping_clamps_and_increases_near_singularity() -> None:
+    well_conditioned = np.diag([1.0, 0.8, 0.6, 0.4, 0.2, 0.15])
+    near_singular = np.diag([1.0, 0.8, 0.6, 0.4, 0.2, 0.01])
+
+    regular_damping = compute_adaptive_ik_damping(well_conditioned)
+    singular_damping = compute_adaptive_ik_damping(near_singular)
+    maximum_damping = compute_adaptive_ik_damping(np.zeros((6, 7)))
+
+    assert regular_damping == pytest.approx(1e-4)
+    assert regular_damping < singular_damping < maximum_damping
+    assert maximum_damping == pytest.approx(0.1)
+
+
+def test_adaptive_ik_damping_rejects_non_finite_jacobian() -> None:
+    with pytest.raises(ValueError, match="finite numeric"):
+        compute_adaptive_ik_damping(np.array([[np.nan]]))
 
 
 def test_align_human_workspace_to_robot_composes_base_transform() -> None:
@@ -172,6 +191,28 @@ def test_iterative_ik_warm_starts_each_frame_and_tracks_pose() -> None:
     assert result.converged.all()
     assert np.max(result.position_errors_m) <= 0.01
     assert not np.array_equal(result.joint_positions_rad[0], result.joint_positions_rad[-1])
+
+
+def test_adaptive_ik_damping_increases_for_near_singular_panda_pose() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+    home_jacobian = runtime.configuration.get_frame_jacobian("hand", "body")[:, :7]
+    home_damping = compute_adaptive_ik_damping(home_jacobian)
+
+    near_singular_q = runtime.data.qpos.copy()
+    near_singular_q[:7] = [-2.00195, -0.34756, -0.97109, -0.45998, -0.07696, 0.83526, -1.22381]
+    runtime.configuration.update(near_singular_q)
+    near_singular_jacobian = runtime.configuration.get_frame_jacobian("hand", "body")[:, :7]
+    near_singular_damping = compute_adaptive_ik_damping(near_singular_jacobian)
+
+    assert near_singular_damping > home_damping
+    assert near_singular_damping <= 0.1
 
 
 def test_iterative_ik_rejects_non_increasing_timestamps() -> None:

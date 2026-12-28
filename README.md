@@ -287,6 +287,8 @@ reasons for downstream filtering.
 For short episodes, `smooth_positions_savgol` automatically reduces the odd window or polynomial
 order to fit the available frame count. The SLERP helper uses the configured cutoff frequency
 between adjacent unit quaternions and preserves quaternion continuity.
+The iterative Mink IK solver adapts Levenberg-Marquardt damping to the Panda arm Jacobian and
+clamps it between `1e-4` and `0.1` to reduce joint oscillation near singular configurations.
 
 Map end-effector poses into the robot-base frame by supplying the calibrated rigid transform
 from the human workspace to the robot base:
