@@ -81,6 +81,36 @@ class IKFeasibilityReport:
     rejection_reasons: tuple[str, ...]
 
 
+def compute_adaptive_ik_damping(
+    jacobian: NDArray[np.floating],
+    *,
+    minimum_damping: float = 1e-4,
+    maximum_damping: float = 0.1,
+    singularity_threshold: float = 0.1,
+) -> float:
+    """Increase bounded LM damping as the task Jacobian approaches singularity."""
+    matrix = np.asarray(jacobian)
+    if matrix.ndim != 2 or min(matrix.shape) == 0:
+        raise ValueError(f"jacobian must be a non-empty 2D array, got {matrix.shape}")
+    if not np.issubdtype(matrix.dtype, np.number) or not np.isfinite(matrix).all():
+        raise ValueError("jacobian must contain only finite numeric values.")
+    if (
+        not np.isfinite(minimum_damping)
+        or not np.isfinite(maximum_damping)
+        or minimum_damping <= 0
+        or maximum_damping < minimum_damping
+    ):
+        raise ValueError("damping bounds must be finite, positive, and ordered.")
+    if not np.isfinite(singularity_threshold) or singularity_threshold <= 0:
+        raise ValueError("singularity_threshold must be a finite positive value.")
+
+    smallest_singular_value = float(np.linalg.svd(matrix, compute_uv=False)[-1])
+    singularity = float(
+        np.clip(1.0 - smallest_singular_value / singularity_threshold, 0.0, 1.0)
+    )
+    return float(minimum_damping + singularity * (maximum_damping - minimum_damping))
+
+
 def align_human_workspace_to_robot(
     transforms_human_ee: NDArray[np.floating],
     transform_robot_human: NDArray[np.floating],
@@ -279,12 +309,15 @@ def solve_trajectory_ik(
             ):
                 converged[frame_index] = True
                 break
+            arm_jacobian = runtime.configuration.get_frame_jacobian("hand", "body")[:, :7]
+            damping = compute_adaptive_ik_damping(arm_jacobian)
             try:
                 velocity = mink.solve_ik(
                     runtime.configuration,
                     [runtime.frame_task, runtime.posture_task],
                     dt,
                     solver=solver,
+                    damping=damping,
                     limits=limits,
                 )
             except mink.NoSolutionFound:
