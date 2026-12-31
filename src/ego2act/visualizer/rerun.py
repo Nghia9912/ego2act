@@ -209,6 +209,55 @@ class RerunLogger:
         )
         rr.log(f"{entity_path}/gripper_openness", rr.Scalars(float(gripper_openness)))
 
+    def log_panda_ik(
+        self,
+        runtime: object,
+        joint_positions_rad: NDArray[np.floating],
+        position_error_m: float,
+        *,
+        entity_path: str = "world/panda",
+    ) -> None:
+        """Log Panda link poses and the per-frame IK position-tracking error."""
+        joints = np.asarray(joint_positions_rad)
+        if joints.shape != (7,):
+            raise ValueError(f"Expected seven Panda joint positions, got {joints.shape}")
+        if not np.issubdtype(joints.dtype, np.number) or not np.isfinite(joints).all():
+            raise ValueError("Panda joint positions must contain finite numeric values.")
+        if not np.isfinite(position_error_m) or position_error_m < 0:
+            raise ValueError("position_error_m must be a finite non-negative value.")
+
+        configuration = getattr(runtime, "configuration", None)
+        if configuration is None:
+            raise ValueError("runtime must provide a Mink Configuration.")
+        full_qpos = np.asarray(configuration.data.qpos).copy()
+        full_qpos[:7] = joints
+        configuration.update(full_qpos)
+
+        link_positions: list[np.ndarray] = []
+        for body_name in ("link1", "link2", "link3", "link4", "link5", "link6", "link7", "hand"):
+            transform = configuration.get_transform_frame_to_world(body_name, "body").as_matrix()
+            link_positions.append(transform[:3, 3])
+            rr.log(
+                f"{entity_path}/{body_name}",
+                rr.Transform3D(
+                    mat3x3=transform[:3, :3],
+                    translation=transform[:3, 3],
+                    relation=rr.TransformRelation.ParentFromChild,
+                ),
+            )
+        rr.log(
+            f"{entity_path}/links",
+            rr.Points3D(
+                positions=np.asarray(link_positions, dtype=np.float32),
+                colors=[(255, 180, 60)] * len(link_positions),
+                radii=0.012,
+            ),
+        )
+        rr.log(
+            f"{entity_path}/tracking_error_mm",
+            rr.Scalars(float(position_error_m * 1000.0)),
+        )
+
     def save(self) -> Path:
         """Save the recording to the configured path and return it."""
         if not self._started:

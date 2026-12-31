@@ -76,6 +76,35 @@ def test_rerun_logger_camera_frustum_and_end_effector(
     assert any(call[0] == "world/end_effector/gripper_openness" for call in calls)
 
 
+def test_rerun_logger_logs_panda_ik_links_and_tracking_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        rerun_module.rr,
+        "log",
+        lambda entity_path, archetype, **kwargs: calls.append((entity_path, archetype)),
+    )
+
+    from ego2act.stages.s4_kinematic_solver import initialize_headless_mink
+
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    runtime = initialize_headless_mink(scene_path)
+    logger = RerunLogger()
+    logger.log_panda_ik(runtime, runtime.data.qpos[:7].copy(), 0.004)
+
+    assert any(call[0] == "world/panda/link7" for call in calls)
+    assert any(call[0] == "world/panda/hand" for call in calls)
+    assert any(call[0] == "world/panda/links" for call in calls)
+    assert any(call[0] == "world/panda/tracking_error_mm" for call in calls)
+
+
 @pytest.mark.parametrize(
     ("joints", "message"),
     [

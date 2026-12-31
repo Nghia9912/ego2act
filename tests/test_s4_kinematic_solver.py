@@ -10,10 +10,12 @@ import pytest
 from ego2act.stages.s4_kinematic_solver import (
     CollisionValidation,
     IKTrajectory,
+    KinematicVerificationStage,
     align_human_workspace_to_robot,
     compute_adaptive_ik_damping,
     compute_smoothness_metrics,
     evaluate_ik_feasibility,
+    get_cached_mujoco_model,
     initialize_headless_mink,
     jitter_reduction_percent,
     smooth_positions_bspline,
@@ -22,6 +24,25 @@ from ego2act.stages.s4_kinematic_solver import (
     solve_trajectory_ik,
     validate_trajectory_collisions,
 )
+
+
+def test_mujoco_model_cache_reuses_compiled_model_across_runtimes() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    get_cached_mujoco_model.cache_clear()
+
+    first = initialize_headless_mink(scene_path)
+    second = initialize_headless_mink(scene_path)
+
+    assert first.model is second.model
+    assert first.data is not second.data
+    assert get_cached_mujoco_model.cache_info().hits >= 1
+    assert get_cached_mujoco_model.cache_info().misses == 1
 
 
 def test_adaptive_ik_damping_clamps_and_increases_near_singularity() -> None:
@@ -169,6 +190,34 @@ def test_headless_mink_runtime_initializes_panda_home_keyframe() -> None:
     assert runtime.frame_task.frame_type == "body"
     assert len(runtime.collision_limit.geom_id_pairs) > 0
     assert np.isfinite(runtime.configuration.data.qpos).all()
+
+
+def test_kinematic_verification_stage_exports_task_and_joint_metadata() -> None:
+    stage = KinematicVerificationStage()
+    stage.load_model()
+    assert stage._runtime is not None
+    home_pose = (
+        stage._runtime.configuration.get_transform_frame_to_world("hand", "body").as_matrix()
+    )
+    targets = np.repeat(home_pose[np.newaxis, :, :], 2, axis=0)
+
+    outputs = stage.run(
+        {
+            "episode_id": "episode-57",
+            "source_video": "sample.mp4",
+            "fps": 30.0,
+            "timestamps_s": np.array([0.0, 1.0 / 30.0]),
+            "transforms_robot_ee": targets,
+        }
+    )
+
+    assert outputs["task_space_trajectory"].timestamps_s.shape == (2,)
+    assert outputs["robot_action"].joint_positions_rad.shape == (2, 7)
+    assert outputs["ik_trajectory"].joint_positions_rad.shape == (2, 7)
+    assert outputs["episode_metadata"].episode_id == "episode-57"
+    assert outputs["episode_metadata"].robot_embodiment == "franka_emika_panda"
+    stage.unload()
+    assert stage._runtime is None
 
 
 def test_iterative_ik_warm_starts_each_frame_and_tracks_pose() -> None:
