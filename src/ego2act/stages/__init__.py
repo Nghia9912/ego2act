@@ -14,6 +14,7 @@ from ego2act.stages.s4_kinematic_solver import (
     IKFeasibilityReport,
     IKTrajectory,
     KinematicRuntime,
+    KinematicVerificationStage,
     SmoothnessMetrics,
     align_human_workspace_to_robot,
     compute_adaptive_ik_damping,
@@ -31,6 +32,7 @@ from ego2act.stages.s4_kinematic_solver import (
 __all__ = [
     "CollisionValidation",
     "IKFeasibilityReport",
+    "KinematicVerificationStage",
     "KinematicRuntime",
     "IKTrajectory",
     "SmoothnessMetrics",

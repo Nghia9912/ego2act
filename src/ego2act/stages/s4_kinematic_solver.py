@@ -14,7 +14,12 @@ from scipy.signal import savgol_filter
 from scipy.spatial.transform import Rotation, Slerp
 
 from ego2act.core.config import Stage4KinematicsConfig
-from ego2act.core.rotations import make_quaternion_sequence_continuous
+from ego2act.core.entities import EpisodeMetadata, RobotAction, SE3Trajectory
+from ego2act.core.interfaces import PipelineStage
+from ego2act.core.rotations import (
+    make_quaternion_sequence_continuous,
+    rotation_matrix_to_quaternion,
+)
 from ego2act.core.se3 import compose_transforms
 
 
@@ -79,6 +84,104 @@ class IKFeasibilityReport:
     feasibility_score: float
     is_valid: bool
     rejection_reasons: tuple[str, ...]
+
+
+class KinematicVerificationStage(PipelineStage):
+    """Run smoothing/IK verification and export task- and joint-space metadata."""
+
+    def __init__(self, config: Stage4KinematicsConfig | None = None) -> None:
+        self._config = config or Stage4KinematicsConfig()
+        self._runtime: KinematicRuntime | None = None
+
+    @property
+    def name(self) -> str:
+        return "s4_kinematic_verification"
+
+    def load_model(self) -> None:
+        self._runtime = initialize_headless_mink(self._config.mjcf_path)
+
+    def run(self, inputs: dict[str, object]) -> dict[str, object]:
+        if self._runtime is None:
+            raise RuntimeError("KinematicVerificationStage.load_model() must be called first.")
+        if "transforms_robot_ee" not in inputs:
+            raise ValueError("Missing required Stage 4 input: transforms_robot_ee.")
+
+        transforms = np.asarray(inputs["transforms_robot_ee"])
+        if transforms.ndim != 3 or transforms.shape[0] == 0 or transforms.shape[1:] != (4, 4):
+            raise ValueError(
+                f"transforms_robot_ee must have shape (T>=1, 4, 4), got {transforms.shape}"
+            )
+        timestamps = np.asarray(
+            inputs.get("timestamps_s", np.arange(len(transforms), dtype=np.float64))
+        )
+        ik = solve_trajectory_ik(self._runtime, transforms, timestamps)
+        collision = validate_trajectory_collisions(
+            self._runtime,
+            ik.joint_positions_rad,
+        )
+        feasibility = evaluate_ik_feasibility(
+            ik,
+            collision,
+            self._config,
+        )
+        episode_id = str(inputs.get("episode_id", "episode"))
+        source_video = str(inputs.get("source_video", ""))
+        fps_value = inputs.get("fps", 30.0)
+        if not isinstance(fps_value, (int, float, np.floating)):
+            raise ValueError("fps must be a positive numeric value.")
+        fps = float(fps_value)
+        positions = np.asarray([transform[:3, 3] for transform in transforms], dtype=np.float32)
+        orientations = np.stack(
+            [
+                rotation_matrix_to_quaternion(transform[:3, :3])
+                for transform in transforms
+            ]
+        ).astype(np.float32)
+        gripper = np.asarray(
+            inputs.get("gripper_openness", np.ones(len(transforms))),
+            dtype=np.float32,
+        )
+        trajectory = SE3Trajectory(
+            timestamps_s=timestamps.astype(np.float64),
+            positions_m=positions,
+            orientations_xyzw=orientations,
+            gripper_openness=gripper,
+        )
+        robot_action = RobotAction(
+            proprio_state=np.asarray(
+                ik.joint_positions_rad,
+                dtype=np.float32,
+            ),
+            actions_7d=np.column_stack(
+                (
+                    trajectory.positions_m,
+                    trajectory.orientations_xyzw,
+                )
+            ).astype(np.float32),
+            joint_positions_rad=ik.joint_positions_rad.astype(np.float32),
+        )
+        metadata = EpisodeMetadata(
+            episode_id=episode_id,
+            source_video=source_video,
+            fps=fps,
+            num_frames=len(transforms),
+            robot_embodiment=self._config.robot_embodiment,
+            ik_convergence_ratio=feasibility.convergence_ratio,
+            mean_position_error_m=feasibility.mean_position_error_m,
+            has_self_collision=bool(np.any(collision.self_collision)),
+            is_valid=feasibility.is_valid,
+        )
+        return {
+            "task_space_trajectory": trajectory,
+            "robot_action": robot_action,
+            "ik_trajectory": ik,
+            "collision_validation": collision,
+            "feasibility_report": feasibility,
+            "episode_metadata": metadata,
+        }
+
+    def unload(self) -> None:
+        self._runtime = None
 
 
 def compute_adaptive_ik_damping(
