@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import mink
@@ -616,6 +617,15 @@ def jitter_reduction_percent(
     )
 
 
+@lru_cache(maxsize=16)
+def get_cached_mujoco_model(mjcf_path: Path) -> mujoco.MjModel:
+    """Compile and cache a MuJoCo model by resolved MJCF path."""
+    path = mjcf_path.resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"MuJoCo MJCF model not found: {path}")
+    return mujoco.MjModel.from_xml_path(str(path))
+
+
 def initialize_headless_mink(
     mjcf_path: str | Path,
 ) -> KinematicRuntime:
@@ -623,7 +633,7 @@ def initialize_headless_mink(
     path = Path(mjcf_path)
     if not path.is_file():
         raise FileNotFoundError(f"MuJoCo MJCF model not found: {path}")
-    model = mujoco.MjModel.from_xml_path(str(path))
+    model = get_cached_mujoco_model(path)
     key_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "home")
     if key_id < 0:
         raise ValueError("MuJoCo model must define a 'home' keyframe.")

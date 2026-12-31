@@ -15,6 +15,7 @@ from ego2act.stages.s4_kinematic_solver import (
     compute_adaptive_ik_damping,
     compute_smoothness_metrics,
     evaluate_ik_feasibility,
+    get_cached_mujoco_model,
     initialize_headless_mink,
     jitter_reduction_percent,
     smooth_positions_bspline,
@@ -23,6 +24,25 @@ from ego2act.stages.s4_kinematic_solver import (
     solve_trajectory_ik,
     validate_trajectory_collisions,
 )
+
+
+def test_mujoco_model_cache_reuses_compiled_model_across_runtimes() -> None:
+    scene_path = (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "robot_embodiments"
+        / "franka_emika_panda"
+        / "scene.xml"
+    )
+    get_cached_mujoco_model.cache_clear()
+
+    first = initialize_headless_mink(scene_path)
+    second = initialize_headless_mink(scene_path)
+
+    assert first.model is second.model
+    assert first.data is not second.data
+    assert get_cached_mujoco_model.cache_info().hits >= 1
+    assert get_cached_mujoco_model.cache_info().misses == 1
 
 
 def test_adaptive_ik_damping_clamps_and_increases_near_singularity() -> None:
